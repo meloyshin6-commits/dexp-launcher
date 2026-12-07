@@ -42,7 +42,7 @@ class MainActivity : Activity() {
             if (icon != null) addView(ImageView(this@MainActivity).apply {
                 setImageDrawable(icon)
                 scaleType = ImageView.ScaleType.FIT_CENTER
-            }, LinearLayout.LayoutParams(dp(52), dp(52)))
+            }, LinearLayout.LayoutParams(dp(72), dp(72)))
             addView(label(name, 16f).apply {
                 gravity = Gravity.CENTER
                 maxLines = 2
@@ -54,8 +54,8 @@ class MainActivity : Activity() {
                     setColor(color)
                     if (focused) setStroke(dp(3), Color.WHITE)
                 }
-                animate().scaleX(if (focused) 1.04f else 1f)
-                    .scaleY(if (focused) 1.04f else 1f).setDuration(110).start()
+                animate().scaleX(if (focused) 1.08f else 1f)
+                    .scaleY(if (focused) 1.08f else 1f).setDuration(140).start()
             }
             paint(false)
             setOnFocusChangeListener { _, focused -> paint(focused) }
@@ -85,7 +85,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(36), dp(22), dp(36), dp(28))
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.rgb(32, 39, 55), Color.rgb(9, 12, 19)))
+                intArrayOf(Color.rgb(24, 25, 29), Color.rgb(7, 8, 11)))
         }
         scroll.addView(root)
         fun heading(name: String, size: Float = 23f) {
@@ -112,22 +112,29 @@ class MainActivity : Activity() {
                 setMargins(dp(6), dp(6), dp(6), dp(6))
             })
         }
-        heading("Главная", 34f)
+        heading("Смотреть", 32f)
         val hero = row()
-        add(hero, tile("Кино и сериалы", Color.rgb(48, 63, 90)) { store("кино и сериалы") }, 280, 120)
-        add(hero, tile("Магазин приложений", Color.rgb(35, 75, 70)) { store() }, 200, 120)
-        add(hero, tile("Настройки", Color.rgb(55, 58, 68)) {
+        add(hero, tile("Кино и сериалы", Color.rgb(42, 43, 49)) { store("кино и сериалы") }, 280, 120)
+        add(hero, tile("Магазин приложений", Color.rgb(42, 43, 49)) { store() }, 200, 120)
+        add(hero, tile("Настройки", Color.rgb(42, 43, 49)) {
             startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))
         }, 160, 120)
+        heading("Мои приложения")
+        val installed = row()
+        apps.forEach { app ->
+            val pkg = app.activityInfo.packageName
+            add(installed, tile(app.loadLabel(packageManager).toString(), Color.rgb(35, 36, 42),
+                app.loadIcon(packageManager)) { launch(pkg) }, 160, 120)
+        }
         heading("Подборка фильмов")
         val movies = row()
         FilmCatalog.films.forEach { film ->
             val card = tile(film.title + "\n" + film.year + " · " + film.genre,
-                Color.rgb(47, 55, 76)) { FilmCatalog.open(this, film) } as LinearLayout
+                Color.rgb(32, 33, 39)) { FilmCatalog.open(this, film) } as LinearLayout
             val artwork = ImageView(this).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
                 contentDescription = film.title
-                setBackgroundColor(Color.rgb(30, 36, 48))
+                setBackgroundColor(Color.rgb(23, 24, 29))
             }
             card.addView(artwork, 0, LinearLayout.LayoutParams(-1, 0, 1f))
             val url = getPreferences(MODE_PRIVATE).getString("poster_" + film.query, null) ?: when (film.year) {
@@ -138,13 +145,6 @@ class MainActivity : Activity() {
             }
             if (!url.isNullOrBlank()) PosterCache.load(url, artwork)
             add(movies, card, 150, 220)
-        }
-        heading("Мои приложения")
-        val installed = row()
-        apps.forEach { app ->
-            val pkg = app.activityInfo.packageName
-            add(installed, tile(app.loadLabel(packageManager).toString(), Color.rgb(38, 44, 58),
-                app.loadIcon(packageManager)) { launch(pkg) })
         }
         heading("Онлайн-кинотеатры и видео")
         val services = row()
