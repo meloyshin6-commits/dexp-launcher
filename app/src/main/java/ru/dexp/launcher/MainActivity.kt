@@ -42,12 +42,12 @@ class MainActivity : Activity() {
             if (icon != null) addView(ImageView(this@MainActivity).apply {
                 setImageDrawable(icon)
                 scaleType = ImageView.ScaleType.FIT_CENTER
-            }, LayoutParams(dp(52), dp(52)))
+            }, LinearLayout.LayoutParams(dp(52), dp(52)))
             addView(label(name, 16f).apply {
                 gravity = Gravity.CENTER
                 maxLines = 2
                 ellipsize = android.text.TextUtils.TruncateAt.END
-            }, LayoutParams(-1, -2))
+            }, LinearLayout.LayoutParams(-1, -2))
             fun paint(focused: Boolean) {
                 background = GradientDrawable().apply {
                     cornerRadius = dp(16).toFloat()
