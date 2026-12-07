@@ -57,8 +57,8 @@ class MainActivity : Activity() {
                 }
                 elevation = if (focused) dp(10).toFloat() else 0f
                 animate().cancel()
-                animate().scaleX(if (focused) 1.045f else 1f)
-                    .scaleY(if (focused) 1.045f else 1f)
+                animate().scaleX(if (focused) 1.035f else 1f)
+                    .scaleY(if (focused) 1.035f else 1f)
                     .setDuration(180).start()
             }
             paint(false)
@@ -86,6 +86,7 @@ class MainActivity : Activity() {
         signature = current
         val scroll = ScrollView(this).apply {
             isFillViewport = true
+            isSmoothScrollingEnabled = true
             isVerticalScrollBarEnabled = false
             clipChildren = false
             clipToPadding = false
@@ -109,6 +110,7 @@ class MainActivity : Activity() {
         fun row(): LinearLayout {
             val horizontal = HorizontalScrollView(this).apply {
                 isHorizontalScrollBarEnabled = false
+                isSmoothScrollingEnabled = true
                 clipToPadding = false
                 clipChildren = false
                 overScrollMode = View.OVER_SCROLL_NEVER
@@ -128,7 +130,7 @@ class MainActivity : Activity() {
                 setMargins(dp(6), dp(6), dp(6), dp(6))
             })
         }
-        heading("Смотреть", 32f)
+        heading("Главная", 32f)
         val hero = row()
         add(hero, tile("Кино и сериалы", Color.rgb(42, 43, 49)) { store("кино и сериалы") }, 280, 120)
         add(hero, tile("Магазин приложений", Color.rgb(42, 43, 49)) { store() }, 200, 120)
@@ -142,7 +144,7 @@ class MainActivity : Activity() {
             add(installed, tile(app.loadLabel(packageManager).toString(), Color.rgb(35, 36, 42),
                 app.loadIcon(packageManager)) { launch(pkg) }, 160, 120)
         }
-        heading("Подборка фильмов")
+        heading("Фильмы и сериалы")
         val movies = row()
         FilmCatalog.films.forEach { film ->
             val card = tile(film.title + "\n" + film.year + " · " + film.genre,
@@ -160,7 +162,7 @@ class MainActivity : Activity() {
                 else -> null
             }
             if (!url.isNullOrBlank()) PosterCache.load(this, url, artwork)
-            add(movies, card, 150, 220)
+            add(movies, card, 190, 280)
         }
         heading("Онлайн-кинотеатры и видео")
         val services = row()
