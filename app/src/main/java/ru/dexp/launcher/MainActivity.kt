@@ -130,7 +130,12 @@ class MainActivity : Activity() {
                 setBackgroundColor(Color.rgb(30, 36, 48))
             }
             card.addView(artwork, 0, LinearLayout.LayoutParams(-1, 0, 1f))
-            val url = getPreferences(MODE_PRIVATE).getString("poster_" + film.query, null)
+            val url = getPreferences(MODE_PRIVATE).getString("poster_" + film.query, null) ?: when (film.year) {
+                "2014" -> "https://image.tmdb.org/t/p/w342/gEU2QniE6E77NI6lCU6MxlNBvIx.jpg"
+                "2021" -> "https://image.tmdb.org/t/p/w342/d5NXSklXo0qyIYkgV94XAgMIckC.jpg"
+                "2010" -> "https://image.tmdb.org/t/p/w342/oYuLEt3zVCKq57qu2F8dT7NIa6f.jpg"
+                else -> null
+            }
             if (!url.isNullOrBlank()) PosterCache.load(url, artwork)
             add(movies, card, 150, 220)
         }
