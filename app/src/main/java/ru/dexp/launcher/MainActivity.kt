@@ -3,91 +3,136 @@ package ru.dexp.launcher
 import android.app.Activity
 import android.os.Bundle
 import android.content.Intent
+import android.net.Uri
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.View
 import android.widget.*
 
 class MainActivity : Activity() {
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
-    private fun tile(label: String, action: () -> Unit): Button {
-        return Button(this).apply {
-            text = label
-            isAllCaps = false
-            textSize = 18f
-            setTextColor(Color.WHITE)
+    private var signature = ""
+    private fun label(value: String, size: Float) = TextView(this).apply {
+        text = value
+        textSize = size
+        setTextColor(Color.WHITE)
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    private fun launch(pkg: String) {
+        val intent = packageManager.getLeanbackLaunchIntentForPackage(pkg)
+            ?: packageManager.getLaunchIntentForPackage(pkg)
+        if (intent != null) startActivity(intent)
+        else Toast.makeText(this, "Приложение не установлено", Toast.LENGTH_SHORT).show()
+    }
+    private fun store(query: String = "") {
+        val uri = if (query.isEmpty()) Uri.parse("market://search?q=video")
+            else Uri.parse("market://search?q=" + Uri.encode(query))
+        try { startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage("com.android.vending")) }
+        catch (_: Exception) { Toast.makeText(this, "Google Play недоступен", Toast.LENGTH_SHORT).show() }
+    }
+    private fun tile(name: String, color: Int, icon: android.graphics.drawable.Drawable? = null, action: () -> Unit): View {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
             isFocusable = true
-            setPadding(dp(16), dp(8), dp(16), dp(8))
+            isClickable = true
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            if (icon != null) addView(ImageView(this@MainActivity).apply {
+                setImageDrawable(icon)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }, LayoutParams(dp(52), dp(52)))
+            addView(label(name, 16f).apply {
+                gravity = Gravity.CENTER
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }, LayoutParams(-1, -2))
             fun paint(focused: Boolean) {
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(14).toFloat()
-                    setColor(if (focused) Color.rgb(75, 90, 120) else Color.rgb(35, 40, 52))
-                    if (focused) setStroke(dp(2), Color.WHITE)
+                    cornerRadius = dp(16).toFloat()
+                    setColor(color)
+                    if (focused) setStroke(dp(3), Color.WHITE)
                 }
+                animate().scaleX(if (focused) 1.04f else 1f)
+                    .scaleY(if (focused) 1.04f else 1f).setDuration(110).start()
             }
             paint(false)
             setOnFocusChangeListener { _, focused -> paint(focused) }
             setOnClickListener { action() }
         }
     }
+    private fun apps() = listOf(Intent.CATEGORY_LEANBACK_LAUNCHER, Intent.CATEGORY_LAUNCHER)
+        .flatMap { packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(it), 0) }
+        .filter { it.activityInfo.packageName != packageName }
+        .distinctBy { it.activityInfo.packageName }
+        .sortedBy { it.loadLabel(packageManager).toString().lowercase() }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        render()
+        refresh(true)
     }
     override fun onResume() {
         super.onResume()
-        render()
+        refresh(false)
     }
-    private fun render() {
+    private fun refresh(force: Boolean) {
+        val apps = apps()
+        val current = apps.joinToString("|") { it.activityInfo.packageName }
+        if (!force && signature == current) return
+        signature = current
+        val scroll = ScrollView(this).apply { isFillViewport = true; isVerticalScrollBarEnabled = false }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(32), dp(24), dp(32), dp(24))
-            setBackgroundColor(Color.rgb(14, 18, 27))
+            setPadding(dp(36), dp(22), dp(36), dp(28))
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.rgb(32, 39, 55), Color.rgb(9, 12, 19)))
         }
-        fun heading(label: String, size: Float) {
-            root.addView(TextView(this).apply {
-                text = label
-                textSize = size
-                setTextColor(Color.WHITE)
-                setPadding(0, dp(12), 0, dp(12))
+        scroll.addView(root)
+        fun heading(name: String, size: Float = 23f) {
+            root.addView(label(name, size).apply {
+                setTypeface(null, Typeface.BOLD)
+                setPadding(0, dp(14), 0, dp(8))
+            })
+        }
+        fun row(): LinearLayout {
+            val horizontal = HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                clipToPadding = false
+            }
+            val line = LinearLayout(this).apply {
+                setPadding(dp(5), dp(5), dp(5), dp(5))
+                clipChildren = false
+            }
+            horizontal.addView(line)
+            root.addView(horizontal)
+            return line
+        }
+        fun add(line: LinearLayout, view: View, width: Int = 150, height: Int = 90) {
+            line.addView(view, LinearLayout.LayoutParams(dp(width), dp(height)).apply {
+                setMargins(dp(6), dp(6), dp(6), dp(6))
             })
         }
         heading("Главная", 34f)
-        val bar = LinearLayout(this)
-        bar.addView(tile("Магазин приложений") {
-            val intent = packageManager.getLaunchIntentForPackage("com.android.vending")
-            if (intent != null) startActivity(intent)
-            else Toast.makeText(this, "Google Play не установлен", Toast.LENGTH_SHORT).show()
-        })
-        bar.addView(tile("Настройки") {
+        val hero = row()
+        add(hero, tile("Кино и сериалы", Color.rgb(48, 63, 90)) { store("кино и сериалы") }, 280, 120)
+        add(hero, tile("Магазин приложений", Color.rgb(35, 75, 70)) { store() }, 200, 120)
+        add(hero, tile("Настройки", Color.rgb(55, 58, 68)) {
             startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))
-        })
-        root.addView(bar)
-        heading("Мои приложения", 24f)
-        val scroll = ScrollView(this)
-        val grid = GridLayout(this).apply { columnCount = 4 }
-        val categories = listOf(Intent.CATEGORY_LEANBACK_LAUNCHER, Intent.CATEGORY_LAUNCHER)
-        val apps = categories.flatMap { category ->
-            packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(category), 0)
-        }.filter { it.activityInfo.packageName != packageName }
-            .distinctBy { it.activityInfo.packageName }
-            .sortedBy { it.loadLabel(packageManager).toString().lowercase() }
+        }, 160, 120)
+        heading("Мои приложения")
+        val installed = row()
         apps.forEach { app ->
             val pkg = app.activityInfo.packageName
-            val button = tile(app.loadLabel(packageManager).toString()) {
-                val launch = packageManager.getLeanbackLaunchIntentForPackage(pkg)
-                    ?: packageManager.getLaunchIntentForPackage(pkg)
-                if (launch != null) startActivity(launch)
-            }
-            val params = GridLayout.LayoutParams().apply {
-                width = dp(150)
-                height = dp(86)
-                setMargins(dp(5), dp(5), dp(5), dp(5))
-            }
-            grid.addView(button, params)
+            add(installed, tile(app.loadLabel(packageManager).toString(), Color.rgb(38, 44, 58),
+                app.loadIcon(packageManager)) { launch(pkg) })
         }
-        scroll.addView(grid)
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        setContentView(root)
+        heading("Онлайн-кинотеатры и видео")
+        val services = row()
+        listOf("Кинопоиск", "Иви", "Okko", "Wink", "KION", "VK Видео", "RUTUBE").forEachIndexed { i, name ->
+            val colors = intArrayOf(0xff91401f.toInt(), 0xff702a50.toInt(), 0xff493478.toInt())
+            add(services, tile(name, colors[i % colors.size]) { store(name) })
+        }
+        setContentView(scroll)
+        hero.getChildAt(0)?.requestFocus()
     }
 }
