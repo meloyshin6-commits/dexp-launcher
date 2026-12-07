@@ -122,8 +122,17 @@ class MainActivity : Activity() {
         heading("Подборка фильмов")
         val movies = row()
         FilmCatalog.films.forEach { film ->
-            add(movies, tile(film.title + "\n" + film.year + " · " + film.genre,
-                Color.rgb(47, 55, 76)) { FilmCatalog.open(this, film) }, 150, 190)
+            val card = tile(film.title + "\n" + film.year + " · " + film.genre,
+                Color.rgb(47, 55, 76)) { FilmCatalog.open(this, film) } as LinearLayout
+            val artwork = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                contentDescription = film.title
+                setBackgroundColor(Color.rgb(30, 36, 48))
+            }
+            card.addView(artwork, 0, LinearLayout.LayoutParams(-1, 0, 1f))
+            val url = getPreferences(MODE_PRIVATE).getString("poster_" + film.query, null)
+            if (!url.isNullOrBlank()) PosterCache.load(url, artwork)
+            add(movies, card, 150, 220)
         }
         heading("Мои приложения")
         val installed = row()
