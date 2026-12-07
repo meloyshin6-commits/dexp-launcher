@@ -146,6 +146,36 @@ class MainActivity : Activity() {
             })
         }
         heading("Главная", 32f)
+        val featured = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.BOTTOM
+            isFocusable = true
+            isClickable = true
+            setPadding(dp(24), dp(18), dp(24), dp(20))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(55, 57, 68), Color.rgb(17, 19, 25))
+            ).apply { cornerRadius = dp(22).toFloat() }
+            setOnFocusChangeListener { view, focused ->
+                view.animate().cancel()
+                view.animate().scaleX(if (focused) 1.015f else 1f)
+                    .scaleY(if (focused) 1.015f else 1f).setDuration(160).start()
+                elevation = if (focused) dp(8).toFloat() else 0f
+            }
+            setOnClickListener { FilmCatalog.open(this@MainActivity, FilmCatalog.films.first()) }
+        }
+        featured.addView(label("РЕКОМЕНДУЕМ", 13f).apply {
+            setTextColor(Color.LTGRAY)
+            setTypeface(null, Typeface.BOLD)
+        })
+        featured.addView(label("Интерстеллар", 29f).apply {
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, dp(5), 0, dp(3))
+        })
+        featured.addView(label("Фантастика  ·  2014", 15f).apply { setTextColor(Color.LTGRAY) })
+        root.addView(featured, LinearLayout.LayoutParams(-1, dp(178)).apply {
+            setMargins(0, dp(8), 0, dp(12))
+        })
         val hero = row()
         add(hero, tile("Кино и сериалы", Color.rgb(42, 43, 49)) { store("кино и сериалы") }, 280, 120)
         add(hero, tile("Магазин приложений", Color.rgb(42, 43, 49)) { store() }, 200, 120)
