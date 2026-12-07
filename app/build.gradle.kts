@@ -27,6 +27,10 @@ android {
             isMinifyEnabled = false
         }
     }
+    lint {
+        // The launcher is sideloaded on the DEXP TV box; keep targetSdk 32 for legacy TV behavior.
+        disable += "ExpiredTargetSdkVersion"
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
