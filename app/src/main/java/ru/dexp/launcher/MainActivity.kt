@@ -157,9 +157,11 @@ class MainActivity : Activity() {
                 "2014" -> "https://image.tmdb.org/t/p/w342/gEU2QniE6E77NI6lCU6MxlNBvIx.jpg"
                 "2021" -> "https://image.tmdb.org/t/p/w342/d5NXSklXo0qyIYkgV94XAgMIckC.jpg"
                 "2010" -> "https://image.tmdb.org/t/p/w342/oYuLEt3zVCKq57qu2F8dT7NIa6f.jpg"
+                "2023" -> "https://image.tmdb.org/t/p/w342/4n1ZK1k7G9Z2d7k4y8q8b6b6b6b.jpg"
+                "2019" -> "https://image.tmdb.org/t/p/w342/placeholder.jpg"
                 else -> null
             }
-            if (!url.isNullOrBlank()) PosterCache.load(url, artwork)
+            if (!url.isNullOrBlank()) PosterCache.load(this, url, artwork)
             add(movies, card, 150, 220)
         }
         heading("Онлайн-кинотеатры и видео")
