@@ -119,6 +119,12 @@ class MainActivity : Activity() {
         add(hero, tile("Настройки", Color.rgb(55, 58, 68)) {
             startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))
         }, 160, 120)
+        heading("Подборка фильмов")
+        val movies = row()
+        FilmCatalog.films.forEach { film ->
+            add(movies, tile(film.title + "\n" + film.year + " · " + film.genre,
+                Color.rgb(47, 55, 76)) { FilmCatalog.open(this, film) }, 150, 190)
+        }
         heading("Мои приложения")
         val installed = row()
         apps.forEach { app ->
