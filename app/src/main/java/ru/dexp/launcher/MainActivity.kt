@@ -50,12 +50,15 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(-1, -2))
             fun paint(focused: Boolean) {
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(16).toFloat()
+                    cornerRadius = dp(18).toFloat()
                     setColor(color)
-                    if (focused) setStroke(dp(3), Color.WHITE)
+                    if (focused) setStroke(dp(2), Color.WHITE)
                 }
-                animate().scaleX(if (focused) 1.08f else 1f)
-                    .scaleY(if (focused) 1.08f else 1f).setDuration(140).start()
+                elevation = if (focused) dp(10).toFloat() else 0f
+                animate().cancel()
+                animate().scaleX(if (focused) 1.045f else 1f)
+                    .scaleY(if (focused) 1.045f else 1f)
+                    .setDuration(180).start()
             }
             paint(false)
             setOnFocusChangeListener { _, focused -> paint(focused) }
@@ -80,10 +83,18 @@ class MainActivity : Activity() {
         val current = apps.joinToString("|") { it.activityInfo.packageName }
         if (!force && signature == current) return
         signature = current
-        val scroll = ScrollView(this).apply { isFillViewport = true; isVerticalScrollBarEnabled = false }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            clipChildren = false
+            clipToPadding = false
+            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(36), dp(22), dp(36), dp(28))
+            clipChildren = false
+            clipToPadding = false
+            setPadding(dp(36), dp(28), dp(36), dp(40))
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(Color.rgb(24, 25, 29), Color.rgb(7, 8, 11)))
         }
@@ -98,10 +109,14 @@ class MainActivity : Activity() {
             val horizontal = HorizontalScrollView(this).apply {
                 isHorizontalScrollBarEnabled = false
                 clipToPadding = false
+                clipChildren = false
+                overScrollMode = View.OVER_SCROLL_NEVER
+                isFillViewport = false
             }
             val line = LinearLayout(this).apply {
-                setPadding(dp(5), dp(5), dp(5), dp(5))
+                setPadding(dp(12), dp(12), dp(20), dp(16))
                 clipChildren = false
+                clipToPadding = false
             }
             horizontal.addView(line)
             root.addView(horizontal)
@@ -153,6 +168,6 @@ class MainActivity : Activity() {
             add(services, tile(name, colors[i % colors.size]) { store(name) })
         }
         setContentView(scroll)
-        hero.getChildAt(0)?.requestFocus()
+        if (force) hero.getChildAt(0)?.requestFocus()
     }
 }
