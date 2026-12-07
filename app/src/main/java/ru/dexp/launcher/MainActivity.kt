@@ -5,12 +5,27 @@ import android.os.Bundle
 import android.content.Intent
 import android.net.Uri
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
+
+private class FocusAwareScrollView(context: android.content.Context) : ScrollView(context) {
+    override fun requestChildRectangleOnScreen(
+        child: View,
+        rectangle: Rect,
+        immediate: Boolean
+    ): Boolean {
+        val visibleRect = Rect(rectangle)
+        offsetDescendantRectToMyCoords(child, visibleRect)
+        // Ignore tiny focus-driven corrections while the focused item is already visible.
+        if (visibleRect.top >= scrollY && visibleRect.bottom <= scrollY + height) return false
+        return super.requestChildRectangleOnScreen(child, rectangle, immediate)
+    }
+}
 
 class MainActivity : Activity() {
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
@@ -84,7 +99,7 @@ class MainActivity : Activity() {
         val current = apps.joinToString("|") { it.activityInfo.packageName }
         if (!force && signature == current) return
         signature = current
-        val scroll = ScrollView(this).apply {
+        val scroll = FocusAwareScrollView(this).apply {
             isFillViewport = true
             isSmoothScrollingEnabled = true
             isVerticalScrollBarEnabled = false
