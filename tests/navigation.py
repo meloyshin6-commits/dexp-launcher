@@ -442,10 +442,54 @@ def browse_test(browser,width):
  p.close()
  print('PASS',width,'80 arrows, 78 new cards, 4 final image sources, live actions, stable clock, bounded Settings image cache')
 
+def feedback_test(browser,width):
+ p=browser.new_page(viewport={"width":width,"height":int(width*9/16)},reduced_motion="reduce")
+ errors=[]
+ p.on('pageerror',lambda e: errors.append(str(e)))
+ p.route('https://art.varden.invalid/**',lambda r:r.abort())
+ p.add_init_script(MOCK+"""window.tones=[];window.notes=[];window.volumes=0;
+ Object.assign(TV,{cue:i=>tones.push(i),notice:(...v)=>notes.push(v),volume:()=>volumes++,clearCard:()=>{}})""")
+ p.goto((ROOT/'home/assets/index.html').as_uri())
+ def check(cond):
+  assert p.evaluate(cond), (cond,p.evaluate('[zone,idx,view,modal?.label,modal?.pos,tones,notes]'),errors)
+ def remote(seq):
+  p.evaluate("a=>a.split(' ').filter(Boolean).forEach(k=>key(k))",seq)
+  assert not errors,errors
+ remote("Down Down Down")
+ p.evaluate("window.before=[rows[row].name,lastMovie.url];document.querySelector('#actions').lastChild.click()")
+ check("rows[row].name===before[0]&&lastMovie.url===before[1]&&notes[0][1].includes('Добавлено')")
+ remote("Enter");check("calls.pop()===before[1]")
+ p.evaluate("document.querySelector('#actions').lastChild.click()")
+ check("rows[row].name===before[0]&&lastMovie.url===before[1]")
+ remote('Escape Settings Down Down Enter Down Down Down Enter')
+ check("modal.panel==='sound'&&modal.pos===0")
+ p.locator('.showcase[data-art="sound"] img').wait_for(state="attached",timeout=6500)
+ check("Array.from(document.querySelectorAll('section, section button')).every(b=>{let r=b.getBoundingClientRect();return r.top>=0&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1})")
+ remote("Enter Down Enter")
+ check("volumes===1&&JSON.parse(prefsData).silentKeys&&tones.includes(0)&&tones.includes(1)&&tones.includes(2)")
+ p.evaluate("tones=[];notes=[]")
+ remote("Down Down Down Enter")
+ check("modal.pos===4&&!tones.length&&notes.length===1&&notes[0][3]")
+ remote("Up Up Enter Down Down Enter")
+ check("!tones.length&&notes.length===2&&!notes[1][3]&&JSON.parse(prefsData).silentNotices")
+ p.evaluate("net=false;networkChanged();networkChanged()")
+ check("notes.length===3&&notes[2][0]===2&&!notes[2][3]")
+ remote('Up Enter')
+ p.evaluate("net=true;networkChanged()")
+ check("notes.length===3&&JSON.parse(prefsData).hideNetwork&&calls.includes('reload')")
+ remote("Up Up Enter Escape")
+ check("!prefs.silentKeys&&tones.join(',')==='1,2'&&modal.panel==='av'&&modal.pos===3")
+ p.evaluate("pauseUI();key('Down');note('pause')")
+ check("tones.length===2&&notes.length===3")
+ assert not errors,errors
+ p.close()
+ print('PASS',width,'independent tones, muted and hidden notices, network deduplication, volume preview, bookmark selection')
+
 if __name__=="__main__":
  with sync_playwright() as pw:
   b=pw.chromium.launch(executable_path=os.getenv('CHROME','/usr/bin/chromium'),args=['--disable-gpu'])
   for w in [1280,1920]:
+   feedback_test(b,w)
    test(b,w)
    settings_test(b,w)
    studio_test(b,w)

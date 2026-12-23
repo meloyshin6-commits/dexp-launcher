@@ -218,3 +218,5 @@ aside button{margin:.86vw 0}
 .showcase .keylights{pointer-events:none}
 .drawer p{max-height:14vw}
 #notice{background:linear-gradient(145deg,#293b59,#111c34);z-index:11}
+.showcase[data-art="sound"]{--light:#278cfa60}
+.showcase[data-art="sound"] img{top:16%;max-height:60%}

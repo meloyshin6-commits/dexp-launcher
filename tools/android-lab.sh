@@ -268,6 +268,25 @@ timeout 40 adb shell input keyevent 20
 sleep 0.5
 timeout 40 adb shell input keyevent 23
 shot 10-sound "Звуковой выход"
+timeout 40 adb shell input keyevent 20 20 20
+sleep 0.6
+timeout 40 adb shell input keyevent 23
+shot 10a-audio "Звуки пульта"
+# Capture before uiautomator's idle wait. The preview reads the real media stream.
+preview_card(){
+ timeout 40 adb shell input keyevent 23
+ sleep 1.65
+ timeout 40 adb exec-out screencap -p > "lab-shots/$1.png"
+ test -s "lab-shots/$1.png"
+ echo "Captured $1"
+}
+preview_card 10b-volume
+timeout 40 adb shell input keyevent 20 20 20 20
+sleep 0.6
+preview_card 10c-alert
+timeout 40 adb logcat -d -s VardenTones:I | tail -10
+timeout 40 adb shell input keyevent 4
+sleep 0.7
 timeout 40 adb shell input keyevent 4
 sleep 0.5
 timeout 40 adb shell input keyevent 4

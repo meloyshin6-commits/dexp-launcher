@@ -30,6 +30,7 @@ public class Home extends Activity {
  private boolean watchingPackages;
  final Runnable poll=new Runnable(){public void run(){if(!foreground||backup)return;feeds.update(false);timer.postDelayed(this,900000);}};
  WebView web;
+ Feedback feedback;
  volatile String catalog="[]";
  volatile Map<String,Intent> apps=Collections.emptyMap();
  boolean ready,held,foreground,waitingForJs,backup;
@@ -117,7 +118,7 @@ public class Home extends Activity {
     public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest r){
      String u=r.getUrl().toString(),prefix="https://art.varden.invalid/";
      if(u.startsWith(prefix))return feeds.art(u.substring(prefix.length()));
-     if(u.matches("https://tv[.]varden[.]invalid/intro/(remote|globe|wifi|account|clock|display|gear|grid)[.]webp")){
+     if(u.matches("https://tv[.]varden[.]invalid/intro/(remote|globe|wifi|account|clock|display|gear|grid|sound)[.]webp")){
       try{
        return new WebResourceResponse("image/webp",null,getAssets().open("intro/"+r.getUrl().getLastPathSegment()));
       }catch(java.io.IOException ignored){return new WebResourceResponse("text/plain","UTF-8",null);}
@@ -145,13 +146,17 @@ public class Home extends Activity {
    // Cold launch can start in touch mode. Establish the key target before
    // the first D-pad event so Android need not use that event to acquire it.
    web.setFocusableInTouchMode(true);
-   setContentView(web);
+   android.widget.FrameLayout root=new android.widget.FrameLayout(this);
+   root.addView(web,new android.widget.FrameLayout.LayoutParams(-1,-1));
+   feedback=new Feedback(root);
+   setContentView(root);
    web.requestFocus();
    web.loadUrl("https://tv.varden.invalid/index.html");
   }catch(Throwable t){web=null; recovery();}
  }
  void recovery(){
   if(backup||isDestroyed())return;
+  if(feedback!=null){feedback.release();feedback=null;}
   backup=true;feeds.setActive(false);stopWatch();timer.removeCallbacks(poll);ready=false;
   setContentView(new BackupGrid(this));
   if(web!=null){web.destroy();web=null;}
@@ -202,10 +207,10 @@ public class Home extends Activity {
    readChannels(next,gen);
   }).start();
  }
- protected void onPause(){foreground=false;scanId++;feeds.setActive(false);stopWatch();
+ protected void onPause(){foreground=false;if(feedback!=null)feedback.pause();scanId++;feeds.setActive(false);stopWatch();
   held=false;timer.removeCallbacks(poll);timer.removeCallbacks(refreshed);timer.removeCallbacks(rescan);
   js("pauseUI()");if(web!=null)web.onPause();super.onPause();}
- protected void onDestroy(){foreground=false;scanId++;feeds.setActive(false);if(watchingPackages)unregisterReceiver(packages);timer.removeCallbacksAndMessages(null);stopWatch();ready=false;feeds.pool.shutdownNow();feeds.prefetch.shutdownNow();if(web!=null)web.destroy();super.onDestroy();}
+ protected void onDestroy(){foreground=false;if(feedback!=null){feedback.release();feedback=null;}scanId++;feeds.setActive(false);if(watchingPackages)unregisterReceiver(packages);timer.removeCallbacksAndMessages(null);stopWatch();ready=false;feeds.pool.shutdownNow();feeds.prefetch.shutdownNow();if(web!=null)web.destroy();super.onDestroy();}
  void readChannels(Map<String,Intent> installed,int gen){
   JSONArray result=new JSONArray();Map<String,Intent> targets=new HashMap<>();
   for(String table:new String[]{"watch_next_program","preview_program"}){
@@ -319,6 +324,18 @@ public class Home extends Activity {
    return result.toString();
   }
  public class Bridge{
+  @JavascriptInterface public void cue(int code){
+   timer.post(()->{if(foreground&&feedback!=null&&code>=0&&code<3)feedback.cue(code);});
+  }
+  @JavascriptInterface public void notice(int icon,String title,String body,boolean audible){
+   timer.post(()->{if(foreground&&feedback!=null)feedback.notice(icon,title,body,audible);});
+  }
+  @JavascriptInterface public void volume(){
+   timer.post(()->{if(foreground&&feedback!=null)feedback.volume();});
+  }
+  @JavascriptInterface public void clearCard(){
+   timer.post(()->{if(feedback!=null)feedback.clear();});
+  }
   @JavascriptInterface public String system(){return systemState;}
   @JavascriptInterface public void requestSystem(){
    if(!feeds.pool.isShutdown())try{

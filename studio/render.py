@@ -526,3 +526,37 @@ def grid():
     disk('Petals',x+.346*cos(a),y+.346*sin(a),zz,.276,.14,white,.063)
 if args.design in ('gear','grid'):
  globals()[args.design]();save_render(args.design)
+
+def sound():
+ # Solid metal baffle, turned diaphragm and glass pressure waves.
+ orient(10,-22,-9)
+ cone=mat('Anodised titanium','566582',.89,.26,.38)
+ diaphragm=mat('Laminated carbon','242e46',.55,.29,.26)
+ trim=mat('Aurora blue','627dff',.52,.17,.6,em=.2)
+ rubber=mat('Damping surround','101729',.08,.4)
+ x=-.82
+ rr('Cabinet shell',x,0,-.55,3.8,5.62,1.34,.83,batt,.29)
+ rr('Chrome band',x,0,.03,3.82,5.64,.27,.85,chrome,.124)
+ rr('Crystal baffle',x,0,.18,3.76,5.58,.35,.82,violet,.158)
+ rr('Satin face',x,0,.287,3.54,5.36,.18,.72,black,.075)
+ for cx,cy,r in [(x,-.84,1.54),(x,1.48,.78)]:
+  disk('Well',cx,cy,.39,r,.13,ink,.05)
+  ring('Cut bezel',cx,cy,.452,r*.97,.032*r,chrome)
+  ring('Halo',cx,cy,.47,r*.926,.015*r,cyan if r>1 else pearl)
+  annulus('Recess',cx,cy,.453,r*.71,r*.9,.05,diaphragm,.02)
+  ring('Flexible surround',cx,cy,.482,r*.8,.08*r,rubber)
+  for j in range(13):
+   radius=r*(.33+.031*j)
+   ring('Groove',cx,cy,.465+.10*(radius/r)**2,radius,.021*r,cone)
+  disk('Dust cap',cx,cy,.528,.356*r,.096,ink,.039)
+  ring('Reflector',cx,cy,.589,.33*r,.018*r,chrome)
+  dome=orb('Dome',cx,cy,.566,.315*r,trim if r>1 else cone)
+  dome.scale.z=.53
+ for j,m in enumerate([aqua,violet,glass]):
+  radius=1.48+j*.775
+  path=[(.01+radius*cos(a),radius*sin(a),.78) for a in [rad(-43+86*i/96) for i in range(97)]]
+  pipe('Crystal wave',path,.128,m)
+  pipe('Core',[(p[0],p[1],p[2]-.01) for p in path],.059,[cyan,pearl,cyan][j])
+  for end in (path[0],path[-1]):orb('Polished edge',*end,.128,m)
+if args.design=='sound':
+ sound();save_render(args.design)

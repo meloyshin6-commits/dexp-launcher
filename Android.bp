@@ -29,3 +29,15 @@ java_library {
     min_sdk_version: "26",
     installable: false,
 }
+
+java_library {
+    name: "VardenSystemPanels",
+    srcs: [
+        "home/src/studio/varden/hud/**/*.java",
+        "systemui/src/**/*.java",
+    ],
+    sdk_version: "31",
+    min_sdk_version: "31",
+    visibility: ["//visibility:public"],
+    installable: false,
+}

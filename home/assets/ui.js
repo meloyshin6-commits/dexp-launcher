@@ -35,7 +35,10 @@ if(tv.weather)tv.weather(!prefs.hideWeather);
 let interacted=false;
 const grid={id:'grid',service:'grid',name:'Приложения'};
 const save=()=>tv.save(JSON.stringify(prefs)),pkg=s=>apps.find(a=>a.service===s);
-function note(t){$('#notice').textContent=t;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#notice').textContent='',2900)}
+function note(t,detail='',kind=0,audible=false){
+ if(!active)return;
+ if(tv.notice)return tv.notice(kind,t,detail,!!audible&&!prefs.silentNotices);
+ $('#notice').textContent=t+(detail?' · '+detail:'');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#notice').textContent='',2900)}
 function writeLabel(node,value){if(node.textContent!==value)node.textContent=value}
 let shownNetwork;
 function clock(){
@@ -74,6 +77,8 @@ function networkChanged(){
  if(!active)return;let next=tv.online();if(next===connected)return;
  connected=next;sys=details();slide=0;if(!next&&view){zone='dock';view=0}syncFeeds();if(modal&&modal.search)findScreen(0);
  if(next)tv.reload();
+ if(!prefs.hideNetwork&&!['learn','probe'].includes(modal?.panel))
+  note(next?'Интернет подключён':'Нет интернета',next?'Обновляем подборки':'Приложения доступны на главной',next?1:2,true);
 }
 function statusChanged(){
  let previous=sys;sys=details();
@@ -297,7 +302,17 @@ function actions(m){
 }
 function bookmark(m){
  if(!m)return;let saved=prefs.saved||[],i=saved.findIndex(x=>sameMovie(x,m));
- if(i<0)saved.unshift(m);else saved.splice(i,1);prefs.saved=saved.slice(0,50);save();rebuild();render();note(i<0?'Добавлено в мой список':'Убрано из списка')
+ const shelf=view&&rows[row]?.name;
+ if(i<0)saved.unshift(m);else saved.splice(i,1);prefs.saved=saved.slice(0,50);save();rebuild();
+ if(shelf){
+  const next=rows.findIndex(r=>r.name===shelf);
+  if(next>=0){
+   row=next;
+   const at=rows[row].items.findIndex(x=>sameMovie(x,m));
+   col=at>=0?at:Math.min(col,rows[row].items.length-1)
+  }
+ }
+ render();note(i<0?'Добавлено в мой список':'Убрано из списка',m.name||'',1)
 }
 function openApp(a){if(a===grid)allApps();else if(a.web)library(brands[a.service][0]);else tv.launch(a.id)}
 function library(name){
@@ -368,6 +383,7 @@ function drawTime(m){
 const recentPreviews=new Map();
 let previewTask;
 function closeMenu(){
+ if(modal?.panel==='sound'&&tv.clearCard)tv.clearCard();
  clearTimeout(previewTask);clearTimeout(dialTimer);recentPreviews.clear();modal=null;$('#layer').innerHTML='';
  $('#layer').classList.remove('studio')
 }
@@ -375,7 +391,7 @@ function closeMenu(){
 const panels={
  pair:['remote'],shortcuts:['remote'],learn:['remote'],probe:['remote'],
  settings:['wifi','remote','display','account','grid','display','clock','gear','gear'],
- av:['display'],stores:['account'],system:['gear'],updates:['gear'],
+ av:['display','sound','display','sound'],sound:['sound'],stores:['account'],system:['gear'],updates:['gear'],
  time:['clock','globe','clock','globe'],home:['display','display','grid','grid','grid','display']
 };
 function previewScene(){
@@ -439,7 +455,13 @@ function menu(label,items,hint='',pos=0,wide=false,back=null,panel=null,state={}
  if(!wide){
   b.innerHTML=icon(glyph||'more');b.appendChild(el('strong','',name));if(value)b.appendChild(el('span','',value));
   let arrow=el('div');arrow.innerHTML=icon('back');arrow.firstChild.setAttribute('class','arrow');b.appendChild(arrow)
- }b.onclick=()=>changePanel(fn);focus(b,i+start===pos);s.appendChild(b)});
+ }b.onclick=()=>{
+  if(panel==='sound'){
+   if(modal.pos!==i){focus(s.querySelectorAll('button')[modal.pos],false);focus(b,true);modal.pos=i;previewScene()}
+   return fn()
+  }
+  changePanel(fn)
+ };focus(b,i+start===pos);s.appendChild(b)});
  if(wide&&items.length>18)hint+='     ·     '+(1+Math.floor(pos/18))+' / '+Math.ceil(items.length/18);if(hint)s.appendChild(el('p','',hint));showPanel(s,label);previewScene()
 }
 function pin(a){
@@ -472,12 +494,32 @@ function settings(pos=0,fromStatus=false){
  ['Дата, время и язык',timePanel,'clock',$('#time').textContent],
  ['Система',systemPanel,'gear',sys.name],
  ['Все настройки Android',()=>tv.launch('settings'),'more']
- ],'VΛRDEN TV   ·   0.10   /   Разработка',Number.isInteger(pos)?pos:0,false,null,'settings')
+ ],'VΛRDEN TV   ·   0.11   /   Разработка',Number.isInteger(pos)?pos:0,false,null,'settings')
 }
-function av(){menu('Экран и звук',[
+function av(pos=0){menu('Экран и звук',[
  ['Изображение',()=>tv.launch('screen'),'tv'],['Звуковой выход',()=>tv.launch('sound'),'audio'],
- ['Специальные возможности',()=>tv.launch('access'),'gear']
- ],sys.mode?'Текущий режим Android   ·   '+sys.mode:'Выберите режим в настройках устройства.',0,false,()=>settings(2),'av')}
+ ['Специальные возможности',()=>tv.launch('access'),'gear'],
+ ['Звуки и уведомления',soundsPanel,'audio']
+ ],sys.mode?'Текущий режим Android   ·   '+sys.mode:'Выберите режим в настройках устройства.',Number.isInteger(pos)?pos:0,false,()=>settings(2),'av')}
+function soundsPanel(){
+ const enabled=k=>prefs[k]?'Выкл':'Вкл';
+ function toggle(k){
+  prefs[k]=!prefs[k];save();
+  const i=modal.pos;
+  modal.items[i][3]=enabled(k);
+  writeLabel($('section').querySelectorAll('button')[i].querySelector('span'),enabled(k));
+  if(tv.clearCard)tv.clearCard();
+  if(k==='silentKeys'&&!prefs[k]&&tv.cue)tv.cue(1)
+ }
+ menu('Звуки и уведомления',[
+  ['Показать громкость',()=>tv.volume?tv.volume():note('Громкость','Регулируется на устройстве'),'audio'],
+  ['Звуки пульта',()=>toggle('silentKeys'),'audio',enabled('silentKeys')],
+  ['Сигнал VΛRDEN',()=>toggle('silentNotices'),'info',enabled('silentNotices')],
+  ['Сообщения о сети',()=>toggle('hideNetwork'),'wifi',enabled('hideNetwork')],
+  ['Пример уведомления',()=>note('VΛRDEN TV',prefs.silentNotices?'Уведомления без звука':'Уведомления со звуком',1,true),'check'],
+  ['Звуковой выход',()=>tv.launch('sound'),'gear']
+ ],'Для главного экрана. Звук приложений настраивается отдельно.',0,false,()=>av(3),'sound')
+}
 function systemPanel(){
  sys=details();
  menu('Система',[
@@ -566,6 +608,12 @@ $('#find').setAttribute('aria-label','Поиск');
 $('#gear').innerHTML=icon('gear');$('#gear').onclick=()=>settings();$('#find').innerHTML=icon('find');$('#find').onclick=search;
 function key(k){
  if(!active)return;
+ if(tv.cue&&!prefs.silentKeys){
+  if(k==='Escape')tv.cue(2);
+  else if(k==='Enter'||k==='Menu'||k==='Settings'){
+   if(!(modal?.panel==='sound'&&[1,2,4].includes(modal.pos)))tv.cue(1)
+  }else if(['Up','Down','Left','Right','PageDown','PageUp'].includes(k))tv.cue(0)
+ }
  interacted=true;
  if(remoteAction(k))return;
  if(k==='PageUp'||k==='PageDown'){
@@ -625,6 +673,9 @@ function key(k){
  }
  render()
 }
+document.addEventListener('click',e=>{
+ if(active&&e.isTrusted&&tv.cue&&!prefs.silentKeys&&modal?.panel!=='sound')tv.cue(1)
+},true);
 document.onkeydown=e=>{
  let k=e.key.replace('Arrow','').replace('ContextMenu','Menu');
  if(k==='BrowserBack'||k==='Backspace')k='Escape';
