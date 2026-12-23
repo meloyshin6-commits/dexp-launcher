@@ -13,6 +13,8 @@ echo "Compiling against $J"
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 python3 tests/tv_audio.py
+bash -n firmware/build.sh
+python3 tests/dz432_build_test.py
 node --check home/assets/ui.js
 node --check home/assets/controls.js
 python3 -m py_compile studio/render.py studio/sounds.py tools/integrate_systemui.py

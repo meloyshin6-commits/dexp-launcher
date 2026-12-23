@@ -1,0 +1,6 @@
+# Keep the board definition, boot chain, partition layout, radio, media stack
+# and security configuration from the matching Android 12 TV board product.
+$(call inherit-product, @BOARD_PRODUCT@)
+$(call inherit-product, vendor/varden/tv/varden-product.mk)
+PRODUCT_NAME := varden_dz432
+PRODUCT_PRODUCT_PROPERTIES += ro.varden.tv.version=0.11

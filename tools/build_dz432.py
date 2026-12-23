@@ -1,0 +1,248 @@
+"""Prepare and build a separate Android 12 TV engineering product. Never flash a device."""
+import argparse
+import json
+from io import BytesIO
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from zipfile import ZipFile, BadZipFile
+from integrate_systemui import patch
+
+SRC = Path(__file__).resolve().parents[1]
+MODULE = Path("vendor/varden/tv")
+UI = Path("frameworks/base/packages/SystemUI")
+BASE_FILES = ("build/envsetup.sh", "build/make/core/Makefile",
+              "build/soong/soong_ui.bash", "system/update_engine/update_engine.conf")
+IMAGES = ("boot", "vendor_boot", "dtbo", "vbmeta", "system", "vendor")
+ICONS = ("VardenStep.ogg", "VardenSelect.ogg", "VardenBack.ogg")
+MARKER = "firmware/varden_dz432.mk"
+
+def inspect_source(root, base):
+    errors = []
+    for path in BASE_FILES:
+        if not (root/path).is_file():
+            errors.append("Missing "+path)
+    if not base:
+        errors.append("Missing board product makefile for the confirmed DZ-432 revision")
+    elif not re.fullmatch(r"(?:device|vendor)/[A-Za-z0-9_./+-]+\.mk", base) or ".." in base.split("/"):
+        errors.append("Expected a relative board product under device/ or vendor/")
+    elif not (root/base).is_file() or root not in (root/base).resolve().parents:
+        errors.append("Board product is missing or outside this source tree")
+    if not (root/UI/"Android.bp").is_file():
+        errors.append("Missing Android 12 SystemUI platform sources")
+    else:
+        try:
+            patch(root/UI)
+        except (ValueError, OSError) as exc:
+            errors.append(str(exc))
+    if (root/MODULE).exists() or (root/MODULE).is_symlink():
+        errors.append("Varden module path already occupied. Use a fresh staging checkout")
+    if not (SRC/"boot/bootanimation.zip").is_file():
+        errors.append("Generate boot assets with boot/build.py")
+    return errors
+
+def prepare(root, base):
+    errors = inspect_source(root, base)
+    if errors:
+        raise ValueError("\n".join(errors))
+    dest=root/MODULE
+    if root not in dest.resolve().parents:
+        raise ValueError("Invalid vendor tree")
+    changes=patch(root/UI)
+    original={path:(root/UI/path).read_bytes() for path in changes}
+    if any((root/UI/path).is_symlink() or root not in (root/UI/path).resolve().parents for path in changes):
+        raise ValueError("SystemUI files must belong to this staging checkout")
+    dest.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        temp=Path(tmp)/"product"
+        temp.mkdir()
+        # Explicit source allowlist. No local APKs, keys or host build outputs.
+        for rel in ("Android.bp","varden-product.mk","boot/bootanimation.zip",
+                    "firmware/AndroidProducts.mk","firmware/build.sh"):
+            (temp/rel).parent.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(SRC/rel,temp/rel)
+        for folder in ("home","Setup","ota","systemui","overlay"):
+            for src in (SRC/folder).rglob("*"):
+                if not src.is_file() or src.suffix not in {
+                        ".java",".xml",".css",".js",".html",".ogg",".webp"}:
+                    continue
+                target=temp/src.relative_to(SRC)
+                target.parent.mkdir(parents=True,exist_ok=True)
+                shutil.copyfile(src,target)
+        template=(SRC/(MARKER+".in")).read_text()
+        (temp/MARKER).write_text(template.replace("@BOARD_PRODUCT@",base))
+        touched=[]
+        try:
+            for path,text in changes.items():
+                target=root/UI/path
+                if target.read_bytes()!=original[path]:
+                    raise ValueError("Concurrent edit in "+path)
+                touched.append(path)
+                target.write_text(text)
+            if dest.exists():
+                raise ValueError("Staging directory changed")
+            temp.rename(dest)
+        except BaseException:
+            for path in touched:
+                (root/UI/path).write_bytes(original[path])
+            raise
+
+def read_text(z,path):
+    entry=z.getinfo(path)
+    if entry.file_size>1024*1024 or entry.flag_bits & 1:
+        raise ValueError("Unreadable metadata in "+path)
+    return z.read(entry).decode("utf-8")
+
+def props(raw):
+    result={}
+    for line in raw.splitlines():
+        if line.startswith("#") or "=" not in line:
+            continue
+        key,value=line.split("=",1)
+        if key in result and result[key]!=value:
+            raise ValueError("Conflicting property "+key)
+        result[key]=value
+    return result
+
+def component_assets(z,files,path,required):
+    paths=[name for name in files if name.endswith("/"+path) and
+           name.startswith(("SYSTEM/","PRODUCT/","SYSTEM_EXT/","VENDOR/"))]
+    if len(paths)!=1:
+        raise ValueError("Expected one packaged copy of "+path)
+    entry=z.getinfo(paths[0])
+    if entry.file_size>64*1024*1024:
+        raise ValueError("Component too large to inspect: "+path)
+    with ZipFile(BytesIO(z.read(entry))) as archive:
+        members={x.filename for x in archive.infolist() if x.file_size}
+        missing=set(required)-members
+        if missing:
+            raise ValueError("Missing resources in "+path+": "+", ".join(sorted(missing)))
+
+def review(target):
+    """Report structural compatibility. No package extraction, key handling or trust decision."""
+    issues=[]
+    report={"product":"varden_dz432","issues":issues,"usb_ready":False,
+            "signature":"unverified","board_revision":"unverified","restore":"untested"}
+    try:
+        with ZipFile(target) as z:
+            names={e.filename for e in z.infolist()}
+            if len(names)!=len(z.infolist()):
+                raise ValueError("Duplicate archive members")
+            files={e.filename for e in z.infolist() if e.file_size and not e.is_dir()}
+            if "META/misc_info.txt" not in files:
+                raise ValueError("Missing target-files metadata. Not a complete Android build")
+            misc=props(read_text(z,"META/misc_info.txt"))
+            for k in ("ab_update","use_dynamic_partitions"):
+                if misc.get(k)!="true":
+                    issues.append(k+" not enabled")
+            parts=read_text(z,"META/ab_partitions.txt").split()
+            report["ab_partitions"]=parts
+            for part in IMAGES:
+                if "IMAGES/"+part+".img" not in files:
+                    issues.append("Missing image "+part)
+                if part not in parts:
+                    issues.append("Review partition absent from A/B list: "+part)
+            if "SYSTEM/build.prop" not in files:
+                issues.append("Missing system build properties")
+            properties={}
+            for name in ("SYSTEM/build.prop","VENDOR/build.prop","PRODUCT/etc/build.prop",
+                         "PRODUCT/build.prop","SYSTEM/product/etc/build.prop","SYSTEM/vendor/build.prop"):
+                if name in files:
+                    properties.update(props(read_text(z,name)))
+            sdk=properties.get("ro.build.version.sdk",properties.get("ro.system.build.version.sdk"))
+            arch=properties.get("ro.product.cpu.abilist",properties.get("ro.system.product.cpu.abilist",""))
+            report["sdk"]=sdk
+            report["abi"]=arch
+            models={v for k,v in properties.items() if k in (
+                "ro.product.model","ro.product.vendor.model","ro.product.product.model",
+                "ro.product.system.model","ro.product.odm.model")}
+            report["declared_models"]=sorted(models)
+            if not any(model.strip().upper()=="DZ-432" for model in models):
+                issues.append("The reported product model does not identify DZ-432")
+            if sdk!="31":
+                issues.append("Android 12 API 31 required")
+            if not any(a in ("armeabi-v7a","arm64-v8a") for a in arch.split(",")):
+                issues.append("Missing ARM ABI")
+            if properties.get("ro.varden.tv.version")!="0.11":
+                issues.append("Missing Varden product property")
+            installed={Path(n).name for n in files if re.match(
+                r"^(?:SYSTEM|PRODUCT|SYSTEM_EXT|VENDOR)/(?:product/|system_ext/)?(?:priv-)?app/",n)}
+            for app in ("VardenTVHome","VardenFirstRun","SystemUI"):
+                if app+".apk" not in installed:
+                    issues.append("Missing system component "+app)
+            report["possible_other_homes"]=sorted(f for f in installed if re.fullmatch(
+                r"(?:Launcher[23](?:QuickStep|Go)?|TvLauncher|LeanbackLauncher|AndroidTVLauncher)[.]apk",f,re.I))
+            if report["possible_other_homes"]:
+                issues.append("Check competing HOME handlers on the staged board")
+            if "Provision.apk" in installed:
+                issues.append("Competing Provision wizard")
+            for path in ("SYSTEM/media/bootanimation.zip",
+                         "SYSTEM/media/audio/notifications/VardenLight.ogg"):
+                if path not in files:
+                    issues.append("Missing "+path)
+            for name in ICONS:
+                if not any(root+"/media/audio/ui/"+name in files for root in ("PRODUCT","SYSTEM/product")):
+                    issues.append("Missing "+name)
+            report["radio_modules"] = sorted({Path(n).name for n in files if
+                "aic8800" in n.lower() and n.endswith(".ko")})
+            report["stores_detected"] = sorted(f for f in installed if re.search(
+                r"Phonesky|PlayStore|RuStore|Vending",f,re.IGNORECASE))
+            for component,required in (
+                ("VardenTVHome.apk",("AndroidManifest.xml","assets/index.html","assets/ui.js",
+                                     "assets/intro/sound.webp","assets/sounds/VardenLight.ogg")),
+                ("VardenFirstRun.apk",("AndroidManifest.xml","assets/intro/remote.webp",
+                                     "assets/intro/clock.webp","assets/intro/done.webp")),
+                ("media/bootanimation.zip",("desc.txt","part0/0000.png","part1/0107.png"))):
+                try:
+                    component_assets(z,files,component,required)
+                except (ValueError,BadZipFile) as exc:
+                    issues.append(component+" / "+str(exc))
+    except (OSError,ValueError,RuntimeError,KeyError,BadZipFile,NotImplementedError) as exc:
+        issues.append(str(exc))
+    return report
+
+def build(root,output):
+    if not (root/MODULE/MARKER).is_file():
+        raise ValueError("Prepare a matching Android 12 board source tree first")
+    output.mkdir(parents=True,exist_ok=False)
+    subprocess.run(["bash",str(root/MODULE/"firmware/build.sh"),str(output)],cwd=root,check=True)
+    files=list((output/"dist").glob("varden_dz432-target_files-*.zip"))
+    if len(files)!=1:
+        raise ValueError("Expected one fresh varden_dz432 target-files archive")
+    report=review(files[0])
+    (output/"inspection.json").write_text(json.dumps(report,indent=2)+"\n")
+    return report
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    sub=parser.add_subparsers(dest='action',required=True)
+    for name in ("check","prepare","build"):
+        cmd=sub.add_parser(name)
+        cmd.add_argument("tree",type=Path)
+        if name=="build":
+            cmd.add_argument("new_output",type=Path)
+        else:
+            cmd.add_argument("--board-product",required=name=="prepare")
+    sub.add_parser("inspect").add_argument("target_files",type=Path)
+    args=parser.parse_args()
+    if args.action=="inspect":
+        result=review(args.target_files)
+    elif args.action=="check":
+        result={"issues":inspect_source(args.tree.resolve(),args.board_product),"usb_ready":False}
+    elif args.action=="prepare":
+        prepare(args.tree.resolve(),args.board_product)
+        result={"staged":True,"usb_ready":False}
+    else:
+        result=build(args.tree.resolve(),args.new_output.resolve())
+    print(json.dumps(result,indent=2))
+    return 2 if result.get("issues") else 0
+
+if __name__=="__main__":
+    try:
+        sys.exit(main())
+    except (ValueError,OSError,subprocess.CalledProcessError) as exc:
+        print(str(exc),file=sys.stderr)
+        sys.exit(2)
