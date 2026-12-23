@@ -24,14 +24,18 @@ if [[ -c /dev/kvm && ! -w /dev/kvm ]]; then
  sudo setfacl -m "u:$(id -un):rw" /dev/kvm
 fi
 adb start-server
-emulator @varden-ci -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics > "$d/emu.log" 2>&1 &
-emu=$!
+start_avd(){
+ emulator @varden-ci -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics >> "$d/emu.log" 2>&1 &
+ emu=$!
+}
+start_avd
 trap 'tail -12 "$d/emu.log"; kill "$emu" 2>/dev/null || true; rm -rf "$d"' EXIT
 B=$ANDROID_HOME/build-tools/35.0.0
 J=$ANDROID_HOME/platforms/android-35/android.jar
 export CI_SIGN=$(openssl rand -hex 18)
 keytool -genkeypair -keystore "$d/lab.p12" -storepass:env CI_SIGN -alias temporary -keyalg RSA -keysize 2048 -validity 2 -dname CN=Ephemeral
-for m in home Setup;do
+mkdir -p "$d/tests"
+for m in home Setup tests/wizard;do
  args=()
  if [ -d "$m/res" ];then "$B/aapt2" compile --dir "$m/res" -o "$d/$m.zip";args+=("$d/$m.zip");fi
  if [ -d "$m/assets" ];then args+=(-A "$m/assets");fi
@@ -45,13 +49,36 @@ for m in home Setup;do
  "$B/apksigner" sign --ks "$d/lab.p12" --ks-pass env:CI_SIGN "$d/$m-aligned.apk"
 done
 unset CI_SIGN
-timeout 240 adb wait-for-device
-timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2;done'
-adb shell input keyevent 82
+value(){ adb shell "$@" | tr -d '\r'; }
+wait_boot(){
+ timeout 240 adb wait-for-device
+ timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2;done'
+ test "$(value getprop ro.kernel.qemu)" = 1 || test "$(value getprop ro.boot.qemu)" = 1
+ test "$(value getprop ro.build.version.sdk)" = 31
+ adb emu avd name | tr -d '\r' | grep -Fx varden-ci
+ sleep 2
+ adb shell wm dismiss-keyguard
+}
+flags(){
+ local device user
+ device=$(value settings get global device_provisioned)
+ user=$(value settings get secure user_setup_complete)
+ echo "Profile flags: device=$device user=$user"
+ [[ "$device" == "$1" && "$user" == "$1" ]]
+}
+check_home(){
+ local result
+ result=$(value cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME)
+ echo "Default HOME: $result"
+ grep -Fq studio.varden.tv/.Home <<< "$result"
+}
+wait_boot
 adb shell svc wifi disable
 adb shell svc data disable
-adb install "$d/home-aligned.apk"
-adb install "$d/Setup-aligned.apk"
+adb install --no-incremental "$d/Setup-aligned.apk"
+adb install -t --no-incremental "$d/tests/wizard-aligned.apk"
+# Development permission on this empty emulator only. The lab has no platform keys.
+adb shell pm grant studio.varden.setup android.permission.WRITE_SECURE_SETTINGS
 shot(){
  sleep 1
  for attempt in 1 2 3;do
@@ -91,14 +118,39 @@ adb shell input keyevent 4
 shot 05-back "Интернет" "Wi-Fi"
 adb shell input keyevent 20 23
 sleep 1
-adb shell input keyevent 20 20 23
+# Recreate the process at step 5. Only the test runner can borrow the
+# timezone permission. The unmodified wizard must write the actual value.
+adb shell am instrument -w studio.varden.lab/.ZoneCheck | tee "$d/zone"
+grep -Fq 'zone=PASS' "$d/zone"
+test "$(value getprop persist.sys.timezone)" = Europe/Samara
+test "$(value settings get global auto_time_zone)" = 0
+adb shell am start -W -n studio.varden.setup/.FirstRun
 shot 06-display "Экран и звук" "Телевизор"
 adb shell input keyevent 23
 shot 07-finish "Всё готово" "Готово"
-# Do not call system provisioning from an unprivileged test process.
-adb shell am start -W -n studio.varden.tv/.Home
+grep -Fq 'Europe/Samara' "$d/window"
+# Negative case: no home installed. Press Finish and ensure neither state
+# changes. Android must still offer a retry on the same screen.
+adb shell settings put global device_provisioned 0
+adb shell settings put secure user_setup_complete 0
+flags 0
+adb shell input keyevent 23
+sleep 3
+flags 0
+shot 07a-retry "На главный экран" "Готово"
+adb install --no-incremental "$d/home-aligned.apk"
+# Configure the home role once on this stock AVD with a competing launcher.
+adb shell cmd package set-home-activity --user 0 studio.varden.tv/.Home
+check_home
+adb shell am start -W -n studio.varden.setup/.FirstRun
+shot 07b-ready "На главный экран" "Готово"
+flags 0
+adb shell input keyevent 23
 sleep 5
+flags 1
 shot 08-home "studio.varden.tv"
+adb shell dumpsys package studio.varden.setup | grep -A8 'disabledComponents:' | grep -F 'studio.varden.setup.FirstRun'
+echo "PASS Wizard finished and disabled itself"
 mem(){
  echo "AVD snapshot $1"
  adb shell dumpsys meminfo -s studio.varden.tv | grep -E 'TOTAL PSS|TOTAL RSS|TOTAL:' || true
@@ -147,7 +199,39 @@ shot 11-search "Поиск фильмов и приложений"
 adb shell am start -W -a android.settings.SETTINGS
 sleep 2
 mem background
-adb shell am start -W -n studio.varden.tv/.Home
+adb shell input keyevent 3
 sleep 2
 shot 12-resume "studio.varden.tv"
 mem resumed
+
+# Exercise the shelf and the settings transitions. Android reports host
+# software-rendered frames here, not the SoC or third-party video playback.
+adb shell dumpsys gfxinfo studio.varden.tv reset >/dev/null
+adb shell 'for pass in 1 2 3; do input keyevent 22 22 21 21; input keyevent 19 23; sleep 0.45; input keyevent 20 20 20 19 19 19; sleep 0.45; input keyevent 4; sleep 0.4; done'
+adb shell dumpsys gfxinfo studio.varden.tv framestats > "$d/frames"
+grep -E 'Total frames rendered|Janky frames:|percentile:' "$d/frames" | head -8 || true
+shot 13-browse "studio.varden.tv"
+# Full stop and cold relaunch of the same AVD. No startActivity or Home key
+# after start_avd. The saved shortcuts and selected zone must survive.
+oldboot=$(value settings get global boot_count)
+adb emu kill || true
+wait "$emu" || true
+timeout 15 adb wait-for-disconnect || true
+start_avd
+wait_boot
+newboot=$(value settings get global boot_count)
+echo "Boot count $oldboot -> $newboot"
+[[ "$oldboot" =~ ^[0-9]+$ && "$newboot" =~ ^[0-9]+$ && "$newboot" -gt "$oldboot" ]]
+flags 1
+check_home
+test "$(value getprop persist.sys.timezone)" = Europe/Samara
+test "$(value settings get global auto_time_zone)" = 0
+sleep 5
+shot 14-cold "studio.varden.tv"
+adb shell input keyevent 19 23
+shot 15-settings "Сеть и интернет"
+adb shell input keyevent 20 23
+shot 16-remote "Пульты и Bluetooth"
+adb shell input keyevent 20 20 23
+shot 17-saved "Назначено"
+echo "PASS Cold boot, zone, home, shortcut persistence"
