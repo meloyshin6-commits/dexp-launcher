@@ -17,10 +17,15 @@ public class Home extends Activity {
  volatile Map<String,Intent> links=new HashMap<>();
  final android.os.Handler timer=new android.os.Handler(android.os.Looper.getMainLooper());
  private volatile int scanId;
+ private final android.util.LruCache<String,String> iconCache=new android.util.LruCache<String,String>(1750000){
+  protected int sizeOf(String key,String value){return value.length();}
+ };
+ private volatile String systemState="{}";
+ private final Runnable systemSync=()->{if(this.foreground)js("statusChanged()");};
  private final Runnable refreshed=()->{if(this.foreground)js("syncFeeds()");};
  private final Runnable rescan=()->{if(this.foreground&&!this.backup)scan();};
  private final BroadcastReceiver packages=new BroadcastReceiver(){
-  public void onReceive(Context c,Intent i){timer.removeCallbacks(rescan);timer.postDelayed(rescan,500);}
+  public void onReceive(Context c,Intent i){iconCache.evictAll();timer.removeCallbacks(rescan);timer.postDelayed(rescan,500);}
  };
  private boolean watchingPackages;
  final Runnable poll=new Runnable(){public void run(){feeds.update(false);timer.postDelayed(this,900000);}};
@@ -109,6 +114,7 @@ public class Home extends Activity {
  private void scan(){
   final int gen=++scanId;
   new Thread(()->{
+   systemState=readSystem();timer.post(systemSync);
    PackageManager pm=getPackageManager();JSONArray rows=new JSONArray();
    Map<String,Intent> next=new HashMap<>();
    for(String cat:new String[]{Intent.CATEGORY_LEANBACK_LAUNCHER,Intent.CATEGORY_LAUNCHER}){
@@ -118,10 +124,15 @@ public class Home extends Activity {
      if(!ai.exported||id.equals(getPackageName())||next.containsKey(id))continue;
      try{
       JSONObject row=new JSONObject().put("id",id).put("name",ri.loadLabel(pm).toString());
+      String icon=iconCache.get(id);
+      if(icon==null){
       Drawable d=ri.loadIcon(pm);Bitmap bm=Bitmap.createBitmap(96,96,Bitmap.Config.ARGB_8888);
       d.setBounds(0,0,96,96);d.draw(new Canvas(bm));
       java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();bm.compress(Bitmap.CompressFormat.PNG,100,out);bm.recycle();
-      row.put("icon","data:image/png;base64,"+android.util.Base64.encodeToString(out.toByteArray(),2));
+      icon="data:image/png;base64,"+android.util.Base64.encodeToString(out.toByteArray(),2);
+      iconCache.put(id,icon);
+      }
+      row.put("icon",icon);
       next.put(id,new Intent(query).setClassName(id,ai.name).addFlags(0x10200000));rows.put(row);
      }catch(Exception ignored){}
     }
@@ -141,9 +152,14 @@ public class Home extends Activity {
  void readChannels(Map<String,Intent> installed,int gen){
   JSONArray result=new JSONArray();Map<String,Intent> targets=new HashMap<>();
   for(String table:new String[]{"watch_next_program","preview_program"}){
-   try(android.database.Cursor c=getContentResolver().query(android.net.Uri.parse("content://android.media.tv/"+table),new String[]{"package_name","title","poster_art_uri","intent_uri","_id"},null,null,null)){
+   boolean resume=table.startsWith("watch");
+   String[] fields=resume?new String[]{"package_name","title","poster_art_uri","intent_uri","_id","last_playback_position_millis","duration_millis","watch_next_type"}:new String[]{"package_name","title","poster_art_uri","intent_uri","_id"};
+   try(android.database.Cursor c=getContentResolver().query(android.net.Uri.parse("content://android.media.tv/"+table),fields,null,null,null)){
     while(c!=null&&c.moveToNext()&&result.length()<100){
-     String pkg=c.getString(0),pic=c.getString(2),link=c.getString(3);
+     if(gen!=scanId)return;
+     if(resume&&(c.isNull(7)||c.getInt(7)!=0))continue;
+     String name=c.getString(1),pkg=c.getString(0),pic=c.getString(2),link=c.getString(3);
+     if(name==null||name.trim().isEmpty()||name.length()>140||pic==null||pic.length()>4096)continue;
      if(!installed.containsKey(pkg)||link==null||!Feeds.valid(pic)||!pkg.matches("[A-Za-z0-9_.]+"))continue;
      try{
       android.net.Uri uri=Intent.parseUri(link,Intent.URI_INTENT_SCHEME).getData();if(uri==null)continue;
@@ -151,7 +167,9 @@ public class Home extends Activity {
       Intent it=new Intent(Intent.ACTION_VIEW,uri).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(pkg);
       String id=table+c.getLong(4);
       targets.put(id,it);
-      result.put(new JSONObject().put("name",c.getString(1)).put("pkg",pkg).put("target",id).put("resume",table.startsWith("watch")).put("image",pic));
+      JSONObject item=new JSONObject().put("name",name).put("pkg",pkg).put("target",id).put("resume",resume).put("image",pic);
+      if(resume&&c.getLong(6)>0&&c.getLong(5)>0)item.put("progress",Math.min(100,100d*c.getLong(5)/c.getLong(6)));
+      result.put(item);
      }catch(Exception ignored){}
     }
    }catch(Exception ignored){}
@@ -214,8 +232,7 @@ public class Home extends Activity {
    try{startActivity(new Intent(Settings.ACTION_SETTINGS));}catch(Exception ignored){}
   }
  }
- public class Bridge{
-  @JavascriptInterface public String system(){
+ private String readSystem(){
    JSONObject result=new JSONObject();
    try{
     Display d=getWindowManager().getDefaultDisplay();Display.Mode m=d.getMode();
@@ -233,6 +250,13 @@ public class Home extends Activity {
     result.put("removable",removable);
    }catch(Exception ignored){}
    return result.toString();
+  }
+ public class Bridge{
+  @JavascriptInterface public String system(){return systemState;}
+  @JavascriptInterface public void requestSystem(){
+   if(!feeds.pool.isShutdown())try{
+    feeds.pool.execute(()->{systemState=readSystem();timer.post(systemSync);});
+   }catch(java.util.concurrent.RejectedExecutionException ignored){}
   }
   @JavascriptInterface public void weather(boolean enabled){feeds.weather(enabled);}
   @JavascriptInterface public String feeds(){return feeds.snapshot();}

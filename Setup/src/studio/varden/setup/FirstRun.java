@@ -83,7 +83,7 @@ public final class FirstRun extends Activity {
   b.setBackground(bg);b.animate().scaleX(focus?1.035f:1).scaleY(focus?1.035f:1).setDuration(135).start();
  }
  private void button(String label,Runnable action){
-  Button b=new Button(this);b.setAllCaps(false);b.setText(label);b.setTextSize(0,1.45f*unit);
+  Button b=new Button(this);b.setFocusable(true);b.setFocusableInTouchMode(true);b.setAllCaps(false);b.setText(label);b.setTextSize(0,1.45f*unit);
   LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(unit*35,(int)(unit*4.5));params.bottomMargin=unit;
   b.setOnClickListener(v->action.run());b.setOnFocusChangeListener((v,f)->paint(b,f));paint(b,false);
   panel.addView(b,params);if(panel.getChildCount()==3)b.requestFocus();

@@ -1,0 +1,85 @@
+#!/bin/bash
+# CI-only disposable AVD. No personal devices, production certificates, or OTA writes.
+set -euo pipefail
+[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] || exit 2
+cd "$(dirname "$0")/.."
+export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+image='system-images;android-31;default;x86_64'
+sdkmanager 'platforms;android-35' 'build-tools;35.0.0' emulator platform-tools "$image"
+d=$(mktemp -d)
+mkdir -p lab-shots
+export ANDROID_AVD_HOME="$d/avd" ANDROID_SERIAL=emulator-5554
+mkdir "$ANDROID_AVD_HOME"
+echo no | avdmanager create avd --name varden-ci --package "$image"
+cat >> "$ANDROID_AVD_HOME/varden-ci.avd/config.ini" <<'CONFIG'
+hw.lcd.height=720
+hw.lcd.width=1280
+hw.lcd.density=160
+hw.initialOrientation=landscape
+hw.keyboard=yes
+hw.dPad=yes
+hw.mainKeys=yes
+CONFIG
+if [[ -c /dev/kvm && ! -w /dev/kvm ]]; then
+ sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+fi
+adb start-server
+emulator @varden-ci -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics > "$d/emu.log" 2>&1 &
+emu=$!
+trap 'tail -12 "$d/emu.log"; kill "$emu" 2>/dev/null || true; rm -rf "$d"' EXIT
+B=$ANDROID_HOME/build-tools/35.0.0
+J=$ANDROID_HOME/platforms/android-35/android.jar
+export CI_SIGN=$(openssl rand -hex 18)
+keytool -genkeypair -keystore "$d/lab.p12" -storepass:env CI_SIGN -alias temporary -keyalg RSA -keysize 2048 -validity 2 -dname CN=Ephemeral
+for m in home Setup;do
+ args=()
+ if [ -d "$m/res" ];then "$B/aapt2" compile --dir "$m/res" -o "$d/$m.zip";args+=("$d/$m.zip");fi
+ if [ -d "$m/assets" ];then args+=(-A "$m/assets");fi
+ "$B/aapt2" link -I "$J" --manifest "$m/AndroidManifest.xml" "${args[@]}" -o "$d/$m.apk"
+ mkdir "$d/$m"
+ javac -encoding UTF-8 -source 8 -target 8 -proc:none -bootclasspath "$J:$B/core-lambda-stubs.jar" -d "$d/$m" $(find "$m/src" -name '*.java')
+ "$B/d8" --min-api 26 --lib "$J" --output "$d" $(find "$d/$m" -name '*.class')
+ (cd "$d"; zip -q "$m.apk" classes.dex; rm classes.dex)
+ "$B/zipalign" -f 4 "$d/$m.apk" "$d/$m-aligned.apk"
+ "$B/apksigner" sign --ks "$d/lab.p12" --ks-pass env:CI_SIGN "$d/$m-aligned.apk"
+done
+unset CI_SIGN
+timeout 240 adb wait-for-device
+timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2;done'
+adb shell input keyevent 82
+adb shell svc wifi disable
+adb shell svc data disable
+adb install "$d/home-aligned.apk"
+adb install "$d/Setup-aligned.apk"
+shot(){
+ sleep 1
+ adb exec-out screencap -p > "lab-shots/$1.png"
+ test -s "lab-shots/$1.png"
+ adb shell uiautomator dump /sdcard/varden-lab.xml >/dev/null
+ adb exec-out cat /sdcard/varden-lab.xml > "$d/window"
+ grep -Fq "$2" "$d/window" || { head -c 900 "$d/window"; exit 1; }
+ echo "OK $1"
+}
+adb shell am start -W -n studio.varden.setup/.FirstRun
+adb shell input keyevent 19
+shot 01-remote "Пульт работает"
+adb shell input keyevent 23
+shot 02-locale "Язык и регион"
+adb shell input keyevent 23
+shot 03-network "Интернет"
+adb shell input keyevent 20 23
+shot 04-zone "Самара"
+adb shell input keyevent 4
+shot 05-back "Интернет"
+adb shell input keyevent 20 23
+sleep 1
+adb shell input keyevent 20 20 23
+shot 06-display "Экран и звук"
+adb shell input keyevent 23
+shot 07-finish "Всё готово"
+# Do not call system provisioning from an unprivileged test process.
+adb shell am start -W -n studio.varden.tv/.Home
+sleep 5
+shot 08-home "studio.varden.tv"
+adb shell input keyevent 19 23
+shot 09-settings "Сеть и интернет"

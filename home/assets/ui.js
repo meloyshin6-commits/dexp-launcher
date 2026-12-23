@@ -47,8 +47,16 @@ function listFor(a){if(!a||!connected)return [];return channel.filter(x=>x.pkg==
 function service(m){return (brands[m.service]||[])[0]||m.provider||''}
 function networkChanged(){
  if(!active)return;let next=tv.online();if(next===connected)return;
- connected=next;sys=details();slide=0;if(!next&&view){zone='dock';view=0}syncFeeds();
+ connected=next;sys=details();slide=0;if(!next&&view){zone='dock';view=0}syncFeeds();if(modal&&modal.search)findScreen(0);
  if(next)tv.reload();
+}
+function statusChanged(){
+ let previous=sys;sys=details();
+ if(sys.tz&&previous.tz!==sys.tz&&prefs.weatherChoice!==true){
+  prefs.hideWeather=sys.tz!=='Europe/Samara';if(tv.weather)tv.weather(!prefs.hideWeather)
+ }
+ clock();
+ if(modal&&modal.label==='Настройки'&&JSON.stringify(previous)!==JSON.stringify(sys))settings(modal.pos,true)
 }
 function resumeUI(){active=true;sys=details();networkChanged();clock();schedule();syncFeeds();if(modal&&modal.label==='Настройки')settings(modal.pos)}
 function refresh(){
@@ -57,6 +65,7 @@ function refresh(){
 }
 function syncFeeds(){
  let prev=dock[idx]&&dock[idx].id;
+ let selected=rows[row]&&rows[row].items[col],shelf=rows[row]&&rows[row].name;
  feed=JSON.parse(tv.feeds());channel=JSON.parse(tv.channelList());
  channel.forEach(m=>{let a=apps.find(a=>a.id===m.pkg);if(a){m.service=a.service;m.provider=a.name}});
  let base=apps.slice().sort((a,b)=>Number(!!listFor(b).length)-Number(!!listFor(a).length)||Number(!!b.service)-Number(!!a.service)||a.name.localeCompare(b.name));
@@ -65,8 +74,14 @@ function syncFeeds(){
  let pins=(prefs.pins||[]).map(id=>pool.find(a=>a.id===id)).filter(Boolean);
  dock=pins.concat(pool.filter(a=>!pins.includes(a))).slice(0,5).concat(grid);
  idx=Math.max(0,dock.findIndex(a=>a.id===prev));if(prev==='grid'&&dock.length>1&&zone==='dock'&&!interacted)idx=0;
- if(zone==='hero'&&!view&&!listFor(dock[idx]).length)zone='dock';
- rebuild();clock();render();schedule()
+ if((zone==='hero'||zone==='save')&&!view&&!listFor(dock[idx]).length)zone='dock';
+ rebuild();
+ if(selected&&view){
+  let r=rows.findIndex(x=>x.name===shelf);if(r>=0){
+   let i=rows[r].items.findIndex(m=>sameMovie(m,selected));if(i>=0){row=r;col=i}
+  }
+ }
+ clock();render();schedule()
 }
 function rebuild(){
  rows=[];function add(name,items){if(items.length)rows.push({name,items})}
@@ -77,7 +92,7 @@ function rebuild(){
  for(let s of ['kion','start','ivi'])if((!prefs.noWeb||pkg(s))&&feed[s]&&feed[s].length)shelves.push({name:brands[s][0],items:feed[s]});
  let mixed=[];for(let j=0;j<20;j++)for(let r of shelves)if(r.items[j])mixed.push(r.items[j]);
  add('Фильмы и сериалы',mixed);rows.push(...shelves);
- if(!rows.length&&view)goHome();
+ if(!rows.length&&view){zone='dock';view=0;slide=0}
  row=Math.max(0,Math.min(row,rows.length-1));col=Math.min(col,rows.length?rows[row].items.length-1:0);
 }
 function art(m){return 'https://art.varden.invalid/'+encodeURIComponent(m.image)}
@@ -89,7 +104,7 @@ function picture(m){
   let img=new Image();img.onload=()=>{if(seq!==artSeq)return;if(img.naturalHeight>img.naturalWidth)img.className='portrait';
   while(scene.children.length>1)scene.removeChild(scene.firstChild);
   scene.appendChild(img);setTimeout(()=>{if(seq===artSeq)while(scene.children.length>1)scene.removeChild(scene.firstChild)},420)};
-  img.onerror=()=>{if(seq===artSeq){scene.innerHTML='';current='';let a=dock[idx];if(a&&a!==grid)$('#identity').appendChild(tile(a))}};img.src=art(m);
+  img.onerror=()=>{if(seq===artSeq){scene.innerHTML='';current='';let a=dock[idx];if(a&&a!==grid){$('#identity').innerHTML='';$('#identity').appendChild(tile(a))}}};img.src=art(m);
  },prefs.light?15:66)
 }
 function title(m,a){
@@ -130,12 +145,12 @@ function render(){
   if(f.dataset.key!==sign){f.dataset.key=sign;f.innerHTML='';let line=el('div','strip');line.style.justifyContent=dock.length===6?'space-between':'flex-start';
    dock.forEach((x,i)=>{let t=tile(x);if(dock.length<6)t.style.marginRight='1.35vw';t.onclick=()=>{if(idx===i)openApp(x);else{idx=i;slide=0;render()}};line.appendChild(t)});f.appendChild(line)}
   Array.from(f.querySelectorAll('button')).forEach((t,i)=>focus(t,idx===i&&zone==='dock'));
-  if(zone==='hero')actions(films[slide]);
+  if(zone==='hero'||zone==='save')actions(films[slide]);
  }else{
   let r=rows[row],m=r.items[col];title(m,a);actions(m);
   Array.from($('aside').children).forEach((b,i)=>focus(b,zone==='side'&&side===i));
   let start=Math.max(0,Math.min(col-1,r.items.length-4)),part=r.items.slice(start,start+4);
-  let sign='row'+row+'-'+start+JSON.stringify(part.map(x=>x.url||x.target));
+  let sign='row'+row+'-'+start+r.name+JSON.stringify(part.map(x=>[x.url||x.target,x.image,x.progress]));
   if(f.dataset.key!==sign){
    f.dataset.key=sign;f.innerHTML='';f.appendChild(el('h2','',r.name));
    let line=el('div','strip');line.style.justifyContent=part.length===4?'space-between':'flex-start';
@@ -147,16 +162,17 @@ function render(){
   Array.from(f.querySelectorAll('button')).forEach((t,i)=>focus(t,zone==='row'&&i+start===col))
  }
 }
-function play(m){if(m)tv.movie(m.url||m.target,m.pkg||(pkg(m.service)||{}).id||'')}
+function play(m){if(!connected)return note("Интернет недоступен");if(m)tv.movie(m.url||m.target,m.pkg||(pkg(m.service)||{}).id||'')}
+function sameMovie(a,b){return a.url? a.url===b.url : !!a.target&&a.target===b.target&&a.pkg===b.pkg}
 function actions(m){
  if(!m)return;
  let open=el('button');open.innerHTML=icon('play')+'Открыть';open.onclick=()=>play(m);focus(open,zone==='hero');
  let heart=el('button');heart.innerHTML=icon('heart');focus(heart,zone==='save');
- if((prefs.saved||[]).some(x=>x.url===m.url&&x.pkg===m.pkg&&x.target===m.target))heart.firstChild.style.fill='currentColor';
+ if((prefs.saved||[]).some(x=>sameMovie(x,m)))heart.firstChild.style.fill='currentColor';
  heart.onclick=()=>bookmark(m);$('#actions').append(open,heart)
 }
 function bookmark(m){
- if(!m)return;let saved=prefs.saved||[],i=saved.findIndex(x=>x.url===m.url&&x.pkg===m.pkg&&x.target===m.target);
+ if(!m)return;let saved=prefs.saved||[],i=saved.findIndex(x=>sameMovie(x,m));
  if(i<0)saved.unshift(m);else saved.splice(i,1);prefs.saved=saved.slice(0,50);save();rebuild();render();note(i<0?'Добавлено в мой список':'Убрано из списка')
 }
 function openApp(a){if(a===grid)allApps();else if(a.web)library(brands[a.service][0]);else tv.launch(a.id)}
@@ -198,7 +214,8 @@ function stores(){
  }
  menu('Аккаунты и магазины',[['Войти в Google',()=>tv.launch('google'),'store'],['Google Play',()=>launchStore(true),'store'],['RuStore',()=>launchStore(false),'store'],['Аккаунты Android',()=>tv.launch('accounts'),'gear']],'Для входа откроется системное окно Android.',0,false,()=>settings(3))
 }
-function settings(pos=0){
+function settings(pos=0,fromStatus=false){
+ if(!fromStatus&&tv.requestSystem)tv.requestSystem();
  sys=details();
  menu('Настройки',[
  ['Сеть и интернет',()=>tv.launch('wifi'),'wifi',connected?(sys.network||'В сети'):'Офлайн'],
@@ -239,7 +256,7 @@ function timePanel(pos=0){
  ['Дата и часовой пояс',()=>tv.launch('clock'),'clock',sys.tz],
  ['Язык и регион',()=>tv.launch('locale'),'gear'],
  ['Часы на главной',()=>{prefs.local=!prefs.local;save();clock();timePanel(2)},'clock',prefs.local?'Системные':'Самара'],
- ['Погода Самары',()=>{prefs.hideWeather=!prefs.hideWeather;save();if(tv.weather)tv.weather(!prefs.hideWeather);clock();timePanel(3)},'info',prefs.hideWeather?'Выкл':'Вкл']
+ ['Погода Самары',()=>{prefs.hideWeather=!prefs.hideWeather;prefs.weatherChoice=true;save();if(tv.weather)tv.weather(!prefs.hideWeather);clock();timePanel(3)},'info',prefs.hideWeather?'Выкл':'Вкл']
  ],'Источник погоды — Open-Meteo. Координаты устройства не нужны.',pos,false,()=>settings(6))
 }
 function display(pos=0){
@@ -253,7 +270,7 @@ function display(pos=0){
  ['Выбор главного экрана',()=>tv.launch('home'),'home']
  ],'Облегчённый режим отключает анимации и отражения.',pos,false,()=>settings(5))
 }
-const layout=['АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ-. ','ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'];
+const layout=['АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ-.,','ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'];
 let query='',lang=0;
 function search(){query='';lang=0;findScreen(0)}
 function findScreen(pos){
