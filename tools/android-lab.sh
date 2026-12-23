@@ -37,7 +37,8 @@ clean_lab(){
  local code=$?
  if [[ "$code" != 0 ]];then
   echo "Android lab stopped with code $code"
-  timeout 6 adb shell dumpsys window windows | grep mCurrentFocus || true
+  timeout 6 adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' || true
+  timeout 6 adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME || true
   timeout 6 adb logcat -d -t 800 | grep -Ei 'AndroidRuntime|studio.varden.setup|VardenLab|VardenAvTest' | tail -22 || true
  fi
  tail -12 "$d/emu.log"
@@ -153,17 +154,23 @@ cat "$d/stream.log"
 avc_ok=0
 if grep -Fq 'PASS 135 ordered frames' "$d/stream.log";then avc_ok=1;fi
 timeout 40 adb shell am force-stop studio.varden.lab
-# A stock AVD retains Launcher3. Assign the wizard as the initial HOME,
-# but do not launch it explicitly. The boot itself must bring up step 1.
-timeout 40 adb shell cmd package set-home-activity --user 0 studio.varden.setup/.FirstRun
-value cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | grep -F studio.varden.setup/.FirstRun
+# Only Varden Home ever holds the product role. Stock Launcher3 is
+# present on this AVD, so configure it as on a provisioned test bench.
+timeout 40 adb install --no-incremental "$d/home-aligned.apk"
+timeout 40 adb shell cmd package set-home-activity --user 0 studio.varden.tv/.Home
+check_home
+timeout 40 adb shell input keyevent 3
+sleep 5
+shot 00-configured "studio.varden.tv"
 timeout 40 adb shell settings put global device_provisioned 0
 timeout 40 adb shell settings put secure user_setup_complete 0
 flags 0
-sleep 2
+sleep 5
+timeout 40 adb shell sync
 cold_boot
 timeout 40 adb shell input keyevent 19
 flags 0
+check_home
 shot 01-remote "Пульт работает" "Пульт"
 echo "PASS Wizard visible after cold boot without an activity start"
 timeout 40 adb shell input keyevent 23
@@ -196,8 +203,9 @@ shot 06-display "Экран и звук" "Телевизор"
 timeout 40 adb shell input keyevent 23
 shot 07-finish "Всё готово" "Готово"
 grep -Fq 'Europe/Samara' "$d/window"
-# Negative case: no home installed. Press Finish and ensure neither state
-# changes. Android must still offer a retry on the same screen.
+# Remove only our own temporary lab package to exercise a missing Home.
+# The separate setup process must retain its state.
+timeout 40 adb uninstall studio.varden.tv
 flags 0
 timeout 40 adb shell input keyevent 23
 sleep 3
@@ -208,7 +216,7 @@ if grep -Fq 'Всё готово' "$d/window";then echo "Stale success message";
 # Kill the wizard process. The saved choices and retry screen must be recoverable.
 timeout 40 adb shell am force-stop studio.varden.setup
 timeout 40 adb install --no-incremental "$d/home-aligned.apk"
-# Configure the home role once on this stock AVD with a competing launcher.
+# Reinstallation resets roles. Restore the same role as at initial boot.
 timeout 40 adb shell cmd package set-home-activity --user 0 studio.varden.tv/.Home
 check_home
 timeout 40 adb shell am start -W -n studio.varden.setup/.FirstRun

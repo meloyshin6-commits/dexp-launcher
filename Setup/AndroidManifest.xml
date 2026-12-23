@@ -6,9 +6,8 @@
  <queries><intent><action android:name="com.google.android.intent.action.CONNECT_INPUT"/></intent><package android:name="com.google.android.gms"/><package android:name="com.google.android.gsf.login"/><package android:name="com.android.vending"/><package android:name="studio.varden.tv"/></queries>
  <application android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" android:label="VΛRDEN • Первый запуск" android:allowBackup="false" android:directBootAware="false">
   <activity android:name=".FirstRun" android:exported="true" android:excludeFromRecents="true" android:launchMode="singleTask" android:screenOrientation="landscape">
-   <intent-filter android:priority="5">
+   <intent-filter>
     <action android:name="android.intent.action.MAIN"/>
-    <category android:name="android.intent.category.HOME"/>
     <category android:name="android.intent.category.DEFAULT"/>
     <category android:name="android.intent.category.SETUP_WIZARD"/>
    </intent-filter>

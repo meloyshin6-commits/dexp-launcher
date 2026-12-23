@@ -56,11 +56,50 @@ public class Home extends Activity {
   if(!foreground||web==null)return;
   if(ready)timer.postDelayed(probe,8000);else timer.postDelayed(deadline,15000);
  }
+ // The product has one stable HOME. An unfinished device goes straight to
+ // setup without starting a browser, feed threads or the background poll.
+ private boolean routeFirstStart(){
+  if(Settings.Global.getInt(getContentResolver(),Settings.Global.DEVICE_PROVISIONED,0)==1)return false;
+  final String wizard="studio.varden.setup";
+  PackageManager pm=getPackageManager();
+  try{
+   Intent start=new Intent(Intent.ACTION_MAIN)
+       .setClassName(wizard,wizard+".FirstRun").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+   ActivityInfo info=start.resolveActivityInfo(pm,0);
+   if(info==null||!info.exported)throw new ActivityNotFoundException();
+   // Shipping Setup uses the platform certificate. In the isolated test
+   // build both modules share one temporary certificate.
+   if(pm.checkSignatures("android",wizard)!=PackageManager.SIGNATURE_MATCH&&
+       pm.checkSignatures(getPackageName(),wizard)!=PackageManager.SIGNATURE_MATCH)
+     throw new SecurityException();
+   startActivity(start);
+   finish();
+  }catch(RuntimeException problem){
+   LinearLayout panel=new LinearLayout(this);
+   panel.setBackgroundColor(0xff102340);
+   panel.setGravity(Gravity.CENTER);
+   panel.setOrientation(LinearLayout.VERTICAL);
+   TextView message=new TextView(this);
+   message.setText("VΛRDEN  ·  Мастер настройки недоступен");
+   message.setTextSize(26);
+   message.setTextColor(Color.WHITE);
+   panel.addView(message);
+   Button retry=new Button(this);
+   retry.setText("Повторить попытку");
+   retry.setAllCaps(false);
+   retry.setOnClickListener(v->recreate());
+   panel.addView(retry);
+   setContentView(panel);
+   retry.requestFocus();
+  }
+  return true;
+ }
  public void onCreate(android.os.Bundle b){
   super.onCreate(b);
   feeds=new Feeds(this,()->{
    timer.removeCallbacks(refreshed);timer.postDelayed(refreshed,160);
   });
+  if(routeFirstStart())return;
   IntentFilter updates=new IntentFilter();
   updates.addAction(Intent.ACTION_PACKAGE_ADDED);updates.addAction(Intent.ACTION_PACKAGE_REMOVED);
   updates.addAction(Intent.ACTION_PACKAGE_CHANGED);updates.addDataScheme("package");
