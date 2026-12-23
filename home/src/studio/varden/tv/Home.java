@@ -1,0 +1,271 @@
+package studio.varden.tv;
+import android.app.*;
+import android.content.*;
+import android.content.pm.*;
+import android.graphics.*;
+import android.graphics.drawable.Drawable;
+import android.provider.Settings;
+import android.view.*;
+import android.webkit.*;
+import android.widget.*;
+import java.util.*;
+import org.json.*;
+
+public class Home extends Activity {
+ Feeds feeds;
+ volatile String channels="[]";
+ volatile Map<String,Intent> links=new HashMap<>();
+ final android.os.Handler timer=new android.os.Handler(android.os.Looper.getMainLooper());
+ private volatile int scanId;
+ private final Runnable refreshed=()->{if(this.foreground)js("syncFeeds()");};
+ private final Runnable rescan=()->{if(this.foreground&&!this.backup)scan();};
+ private final BroadcastReceiver packages=new BroadcastReceiver(){
+  public void onReceive(Context c,Intent i){timer.removeCallbacks(rescan);timer.postDelayed(rescan,500);}
+ };
+ private boolean watchingPackages;
+ final Runnable poll=new Runnable(){public void run(){feeds.update(false);timer.postDelayed(this,900000);}};
+ WebView web;
+ volatile String catalog="[]";
+ volatile Map<String,Intent> apps=Collections.emptyMap();
+ boolean ready,held,foreground,waitingForJs,backup;
+ final Runnable deadline=()->{if(foreground && web!=null)recovery();};
+ final Runnable probe=new Runnable(){
+  public void run(){
+   if(!foreground||!ready||web==null||waitingForJs)return;
+   waitingForJs=true;
+   WebView source=web;
+   timer.postDelayed(deadline,10000);
+   source.evaluateJavascript("typeof key==='function' && !!document.querySelector('footer button')",v->{
+    if(source!=web||!foreground||!waitingForJs)return;
+    waitingForJs=false;timer.removeCallbacks(deadline);
+    if(!"true".equals(v)){recovery();return;}
+    timer.postDelayed(this,8000);
+   });
+  }
+ };
+ void stopWatch(){
+  timer.removeCallbacks(deadline);timer.removeCallbacks(probe);waitingForJs=false;
+ }
+ void watch(){
+  stopWatch();
+  if(!foreground||web==null)return;
+  if(ready)timer.postDelayed(probe,8000);else timer.postDelayed(deadline,15000);
+ }
+ public void onCreate(android.os.Bundle b){
+  super.onCreate(b);
+  feeds=new Feeds(this,()->{
+   timer.removeCallbacks(refreshed);timer.postDelayed(refreshed,160);
+  });
+  IntentFilter updates=new IntentFilter();
+  updates.addAction(Intent.ACTION_PACKAGE_ADDED);updates.addAction(Intent.ACTION_PACKAGE_REMOVED);
+  updates.addAction(Intent.ACTION_PACKAGE_CHANGED);updates.addDataScheme("package");
+  try{registerReceiver(packages,updates);watchingPackages=true;}catch(RuntimeException ignored){}
+  try {
+   web=new WebView(this);
+   web.setBackgroundColor(0xff102340);
+   web.getSettings().setJavaScriptEnabled(true);
+   web.getSettings().setAllowContentAccess(false);
+   web.getSettings().setAllowFileAccess(false);
+   web.getSettings().setAllowFileAccessFromFileURLs(false);
+   web.getSettings().setAllowUniversalAccessFromFileURLs(false);
+   web.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+   web.setWebViewClient(new WebViewClient(){
+    public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest r){
+     String u=r.getUrl().toString(),prefix="https://art.varden.invalid/";
+     if(u.startsWith(prefix))return feeds.art(u.substring(prefix.length()));
+     if(u.matches("https://tv[.]varden[.]invalid/(index[.]html|ui[.]css|ui[.]js)")){
+      try{
+       String path=r.getUrl().getLastPathSegment();
+       String type=path.endsWith(".html")?"text/html":path.endsWith(".css")?"text/css":"application/javascript";
+       return new WebResourceResponse(type,"UTF-8",getAssets().open(path));
+      }catch(Exception ignored){}
+     }
+     return new WebResourceResponse("text/plain","UTF-8",null);
+    }
+    public boolean shouldOverrideUrlLoading(WebView w,WebResourceRequest r){return true;}
+    public void onPageFinished(WebView w,String url){
+     w.evaluateJavascript("typeof refresh === 'function' && !!document.querySelector('footer button')",value->{
+      if(w!=web||backup||isDestroyed())return;
+      if(!"true".equals(value)){recovery();return;}
+      ready=true;watch();js("refresh()");
+     });
+    }
+    public boolean onRenderProcessGone(WebView w,RenderProcessGoneDetail detail){if(w==web)recovery();return true;}
+   });
+   web.addJavascriptInterface(new Bridge(),"TV");
+   setContentView(web); web.loadUrl("https://tv.varden.invalid/index.html");
+  }catch(Throwable t){web=null; recovery();}
+ }
+ void recovery(){
+  if(backup||isDestroyed())return;
+  backup=true;stopWatch();timer.removeCallbacks(poll);ready=false;
+  setContentView(new BackupGrid(this));
+  if(web!=null){web.destroy();web=null;}
+ }
+ void js(String s){if(web!=null&&ready)web.evaluateJavascript(s,null);}
+ public void onWindowFocusChanged(boolean f){super.onWindowFocusChanged(f);if(f)getWindow().getDecorView().setSystemUiVisibility(5894);}
+ public void onResume(){super.onResume();foreground=true;watch();if(web==null)return;web.onResume();js("resumeUI()");timer.removeCallbacks(poll);poll.run();scan();
+ }
+ private void scan(){
+  final int gen=++scanId;
+  new Thread(()->{
+   PackageManager pm=getPackageManager();JSONArray rows=new JSONArray();
+   Map<String,Intent> next=new HashMap<>();
+   for(String cat:new String[]{Intent.CATEGORY_LEANBACK_LAUNCHER,Intent.CATEGORY_LAUNCHER}){
+    Intent query=new Intent(Intent.ACTION_MAIN).addCategory(cat);
+    for(ResolveInfo ri:pm.queryIntentActivities(query,0)){
+     if(gen!=scanId)return;ActivityInfo ai=ri.activityInfo;String id=ai.packageName;
+     if(!ai.exported||id.equals(getPackageName())||next.containsKey(id))continue;
+     try{
+      JSONObject row=new JSONObject().put("id",id).put("name",ri.loadLabel(pm).toString());
+      Drawable d=ri.loadIcon(pm);Bitmap bm=Bitmap.createBitmap(96,96,Bitmap.Config.ARGB_8888);
+      d.setBounds(0,0,96,96);d.draw(new Canvas(bm));
+      java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();bm.compress(Bitmap.CompressFormat.PNG,100,out);bm.recycle();
+      row.put("icon","data:image/png;base64,"+android.util.Base64.encodeToString(out.toByteArray(),2));
+      next.put(id,new Intent(query).setClassName(id,ai.name).addFlags(0x10200000));rows.put(row);
+     }catch(Exception ignored){}
+    }
+   }
+   if(gen!=scanId)return;
+   String found=rows.toString();
+   runOnUiThread(()->{
+    if(gen!=scanId||isDestroyed())return;
+    boolean changed=!catalog.equals(found);
+    apps=next;if(changed){catalog=found;js("refresh()");}
+   });
+   readChannels(next,gen);
+  }).start();
+ }
+ protected void onPause(){foreground=false;stopWatch();timer.removeCallbacks(poll);js("pauseUI()");if(web!=null)web.onPause();super.onPause();}
+ protected void onDestroy(){foreground=false;scanId++;if(watchingPackages)unregisterReceiver(packages);timer.removeCallbacksAndMessages(null);stopWatch();ready=false;feeds.pool.shutdownNow();feeds.prefetch.shutdownNow();if(web!=null)web.destroy();super.onDestroy();}
+ void readChannels(Map<String,Intent> installed,int gen){
+  JSONArray result=new JSONArray();Map<String,Intent> targets=new HashMap<>();
+  for(String table:new String[]{"watch_next_program","preview_program"}){
+   try(android.database.Cursor c=getContentResolver().query(android.net.Uri.parse("content://android.media.tv/"+table),new String[]{"package_name","title","poster_art_uri","intent_uri","_id"},null,null,null)){
+    while(c!=null&&c.moveToNext()&&result.length()<100){
+     String pkg=c.getString(0),pic=c.getString(2),link=c.getString(3);
+     if(!installed.containsKey(pkg)||link==null||!Feeds.valid(pic)||!pkg.matches("[A-Za-z0-9_.]+"))continue;
+     try{
+      android.net.Uri uri=Intent.parseUri(link,Intent.URI_INTENT_SCHEME).getData();if(uri==null)continue;
+      String scheme=uri.getScheme();if(scheme==null||scheme.matches("(?i)file|content|javascript|data|intent"))continue;
+      Intent it=new Intent(Intent.ACTION_VIEW,uri).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(pkg);
+      String id=table+c.getLong(4);
+      targets.put(id,it);
+      result.put(new JSONObject().put("name",c.getString(1)).put("pkg",pkg).put("target",id).put("resume",table.startsWith("watch")).put("image",pic));
+     }catch(Exception ignored){}
+    }
+   }catch(Exception ignored){}
+  }
+  String found=result.toString();
+  runOnUiThread(()->{
+   if(gen!=scanId||isDestroyed())return;
+   links=targets;if(!found.equals(channels)){channels=found;js("syncFeeds()");}
+  });
+ }
+ void movie(String url,String pkg){
+  try{
+   if(links.containsKey(url)&&pkg.equals(links.get(url).getPackage())){startActivity(links.get(url));return;}
+   if(url.startsWith("watch_next_program")||url.startsWith("preview_program"))throw new ActivityNotFoundException();
+   if(!url.matches("https://(www[.]ivi[.]ru/watch|start[.]ru/watch|kion[.]ru/(film|serial))/[a-zA-Z0-9_-]+"))return;
+   Intent i=new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE);
+   if(apps.containsKey(pkg))try{startActivity(new Intent(i).setPackage(pkg));return;}catch(Exception ignored){}
+   startActivity(i);
+  }catch(Exception e){
+   if(apps.containsKey(pkg)){Toast.makeText(this,"Нет прямой ссылки. Открываю приложение",0).show();open(pkg);}
+   else Toast.makeText(this,"Нет приложения или браузера для этой ссылки",1).show();
+  }
+ }
+ void open(String id){
+  try{
+   if(id.equals("apps-panel"))systemPage(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS);
+   else if(id.equals("storage"))systemPage(Settings.ACTION_INTERNAL_STORAGE_SETTINGS);
+   else if(id.equals("locale"))systemPage(Settings.ACTION_LOCALE_SETTINGS);
+   else if(id.equals("about"))systemPage(Settings.ACTION_DEVICE_INFO_SETTINGS);
+   else if(id.equals("access"))systemPage(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+   else if(id.equals("updates"))systemPage("android.settings.SYSTEM_UPDATE_SETTINGS");
+   else if(id.equals("google")){
+    boolean available=false;
+    for(android.accounts.AuthenticatorDescription a:getSystemService(android.accounts.AccountManager.class).getAuthenticatorTypes())
+     if("com.google".equals(a.type)&&("com.google.android.gms".equals(a.packageName)||"com.google.android.gsf.login".equals(a.packageName)))available=true;
+    if(!available){Toast.makeText(this,"Системная служба Google не найдена",1).show();return;}
+    startActivity(new Intent(Settings.ACTION_ADD_ACCOUNT).putExtra(Settings.EXTRA_ACCOUNT_TYPES,new String[]{"com.google"}));
+   }else if(id.equals("accounts"))systemPage(Settings.ACTION_SYNC_SETTINGS);
+   else if(id.equals("home"))systemPage(Settings.ACTION_HOME_SETTINGS);
+   else if(id.equals("settings"))startActivity(new Intent(Settings.ACTION_SETTINGS));
+   else if(id.equals("wifi"))systemPage(Settings.ACTION_WIFI_SETTINGS);
+   else if(id.equals("bt"))systemPage(Settings.ACTION_BLUETOOTH_SETTINGS);
+   else if(id.equals("clock"))systemPage(Settings.ACTION_DATE_SETTINGS);
+   else if(id.equals("screen"))systemPage(Settings.ACTION_DISPLAY_SETTINGS);
+   else if(id.equals("sound"))systemPage(Settings.ACTION_SOUND_SETTINGS);
+   else if(apps.containsKey(id))startActivity(apps.get(id));
+   else throw new ActivityNotFoundException();
+  }catch(Exception e){Toast.makeText(this,"Недоступно на этой прошивке",Toast.LENGTH_LONG).show();}
+ }
+ void systemPage(String action){
+  try{
+   Intent target=new Intent(action);
+   for(ResolveInfo ri:getPackageManager().queryIntentActivities(target,PackageManager.MATCH_SYSTEM_ONLY|PackageManager.MATCH_DEFAULT_ONLY)){
+    if(!ri.activityInfo.exported||("android.settings.SYSTEM_UPDATE_SETTINGS".equals(action)&&ri.priority<=0))continue;
+    startActivity(target.setClassName(ri.activityInfo.packageName,ri.activityInfo.name));return;
+   }
+  }catch(Exception ignored){}
+  if(!action.equals(Settings.ACTION_SETTINGS)){
+   Toast.makeText(this,"Открываю общие настройки устройства",Toast.LENGTH_SHORT).show();
+   try{startActivity(new Intent(Settings.ACTION_SETTINGS));}catch(Exception ignored){}
+  }
+ }
+ public class Bridge{
+  @JavascriptInterface public String system(){
+   JSONObject result=new JSONObject();
+   try{
+    Display d=getWindowManager().getDefaultDisplay();Display.Mode m=d.getMode();
+    result.put("mode",m.getPhysicalWidth()+" × "+m.getPhysicalHeight()+"  ·  "+Math.round(m.getRefreshRate())+" Гц");
+    result.put("name",android.os.Build.MODEL);result.put("version",android.os.Build.VERSION.RELEASE);
+    result.put("build",android.os.Build.DISPLAY);result.put("tz",TimeZone.getDefault().getID());
+    android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);
+    android.net.NetworkCapabilities net=cm.getNetworkCapabilities(cm.getActiveNetwork());
+    result.put("network",net==null?"":net.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)?"Ethernet":net.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)?"Wi-Fi":"Сеть");
+    int removable=0;
+    for(android.os.storage.StorageVolume volume:getSystemService(android.os.storage.StorageManager.class).getStorageVolumes()){
+     String state=volume.getState();
+     if(volume.isRemovable()&&("mounted".equals(state)||"mounted_ro".equals(state)))removable++;
+    }
+    result.put("removable",removable);
+   }catch(Exception ignored){}
+   return result.toString();
+  }
+  @JavascriptInterface public void weather(boolean enabled){feeds.weather(enabled);}
+  @JavascriptInterface public String feeds(){return feeds.snapshot();}
+  @JavascriptInterface public void reload(){feeds.update(true);}
+  @JavascriptInterface public String channelList(){return channels;}
+  @JavascriptInterface public boolean online(){
+   android.net.ConnectivityManager cm=(android.net.ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+   if(cm==null)return false;
+   android.net.NetworkCapabilities net=cm.getNetworkCapabilities(cm.getActiveNetwork());
+   return net!=null&&net.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+  }
+  @JavascriptInterface public void movie(String url,String pkg){runOnUiThread(()->Home.this.movie(url,pkg));}
+  @JavascriptInterface public String list(){return catalog;}
+  @JavascriptInterface public String prefs(){return getPreferences(0).getString("state","{}");}
+  @JavascriptInterface public void save(String s){getPreferences(0).edit().putString("state",s).apply();}
+  @JavascriptInterface public void launch(String id){runOnUiThread(()->open(id));}
+ }
+ protected void onNewIntent(Intent i){super.onNewIntent(i);js("goHome()");}
+ public boolean dispatchKeyEvent(KeyEvent e){
+  if(web!=null&&ready){
+   String k=null;
+   switch(e.getKeyCode()){
+    case 19:k="Up";break;case 20:k="Down";break;case 21:k="Left";break;case 22:k="Right";break;
+    case 23:case 66:case 160:k="Enter";break;case 4:k="Escape";break;case 82:k="Menu";break;
+   }
+   if(k!=null){
+    if(k.equals("Enter")){
+     if(e.getAction()==0&&e.getRepeatCount()==0)held=false;
+     if(e.getAction()==0&&e.getRepeatCount()==1){held=true;js("key('Menu')");}
+     if(e.getAction()==1&&!held&&!e.isCanceled())js(e.getEventTime()-e.getDownTime()>=600?"key('Menu')":"key('Enter')");
+    }else if(e.getAction()==0&&(e.getRepeatCount()==0||k.length()<=4))js("key('"+k+"')");
+    return true;
+   }
+  }return super.dispatchKeyEvent(e);
+ }
+}

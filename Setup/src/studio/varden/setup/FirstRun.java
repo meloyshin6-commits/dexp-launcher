@@ -1,0 +1,163 @@
+package studio.varden.setup;
+
+import android.app.*;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
+import android.net.*;
+import android.os.*;
+import android.provider.Settings;
+import android.view.*;
+import android.widget.*;
+import java.util.TimeZone;
+
+public final class FirstRun extends Activity {
+ private int step,unit;
+ private FrameLayout stage;
+ private boolean skipAccount;
+ private LinearLayout panel;
+ private boolean active;
+ private static final int ADD_GOOGLE=81;
+ private boolean supportsGoogle(){
+  try{
+   for(android.accounts.AuthenticatorDescription a:getSystemService(android.accounts.AccountManager.class).getAuthenticatorTypes())
+    if("com.google".equals(a.type)&&("com.google.android.gms".equals(a.packageName)||"com.google.android.gsf.login".equals(a.packageName)))return true;
+  }catch(Exception ignored){}
+  return false;
+ }
+ private void google(){
+  if(!online()){move(2);return;}
+  if(!supportsGoogle()){show();return;}
+  try{
+   Intent intent=new Intent(Settings.ACTION_ADD_ACCOUNT).putExtra(Settings.EXTRA_ACCOUNT_TYPES,new String[]{"com.google"});
+   startActivityForResult(intent,ADD_GOOGLE);
+  }catch(Exception ex){Toast.makeText(this,"Вход недоступен. Его можно настроить позже.",1).show();}
+ }
+ protected void onActivityResult(int request,int result,Intent data){
+  super.onActivityResult(request,result,data);
+  if(request==ADD_GOOGLE&&result==RESULT_OK)move(4);
+ }
+ private void networkNext(){networkChoice(!online());}
+ private void networkChoice(boolean skip){
+  skipAccount=skip;getPreferences(0).edit().putBoolean("skipAccount",skip).apply();
+  move(skip?4:3);
+ }
+
+ private final Handler handler=new Handler(Looper.getMainLooper());
+ private final Runnable pair=()->{
+  if(active&&step==0&&!getPreferences(0).getBoolean("pairPrompt",false)){
+   getPreferences(0).edit().putBoolean("pairPrompt",true).apply();
+   open(Settings.ACTION_BLUETOOTH_SETTINGS);
+  }
+ };
+ protected void onCreate(Bundle state){
+  super.onCreate(state);
+  unit=Math.max(1,getResources().getDisplayMetrics().widthPixels/100);
+  step=getPreferences(0).getInt("step",0);
+  panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER_VERTICAL);
+  panel.setPadding(unit*7,unit*2,unit*45,0);
+  stage=new FrameLayout(this);stage.addView(panel);setContentView(stage);
+  skipAccount=getPreferences(0).getBoolean("skipAccount",false);
+  getWindow().getDecorView().setSystemUiVisibility(5894);
+ }
+ protected void onResume(){super.onResume();active=true;show();}
+ protected void onPause(){active=false;handler.removeCallbacks(pair);super.onPause();}
+ public boolean dispatchKeyEvent(KeyEvent event){
+  if(event.getAction()==KeyEvent.ACTION_DOWN)handler.removeCallbacks(pair);
+  return super.dispatchKeyEvent(event);
+ }
+ public void onBackPressed(){if(step==4&&(skipAccount||!online()))move(2);else if(step>0)move(step-1);else open(Settings.ACTION_SETTINGS);}
+ private void move(int n){step=n;getPreferences(0).edit().putInt("step",n).apply();show();}
+ private void open(String action){
+  try{startActivity(new Intent(action));}
+  catch(Exception e){Toast.makeText(this,"Раздел недоступен в этой сборке Android",1).show();}
+ }
+ private void text(String value,float size,int color){
+  TextView t=new TextView(this);t.setText(value);t.setTextSize(0,size*unit);t.setTextColor(color);
+  t.setPadding(0,0,0,unit*2);panel.addView(t);
+ }
+ private void paint(Button b,boolean focus){
+  GradientDrawable bg=new GradientDrawable();bg.setCornerRadius(1.4f*unit);
+  bg.setColor(focus?Color.WHITE:0x21ffffff);b.setTextColor(focus?0xff172549:Color.WHITE);
+  b.setBackground(bg);b.animate().scaleX(focus?1.035f:1).scaleY(focus?1.035f:1).setDuration(135).start();
+ }
+ private void button(String label,Runnable action){
+  Button b=new Button(this);b.setAllCaps(false);b.setText(label);b.setTextSize(0,1.45f*unit);
+  LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(unit*35,(int)(unit*4.5));params.bottomMargin=unit;
+  b.setOnClickListener(v->action.run());b.setOnFocusChangeListener((v,f)->paint(b,f));paint(b,false);
+  panel.addView(b,params);if(panel.getChildCount()==3)b.requestFocus();
+ }
+ private void heading(String title,String detail){
+  
+  text(title,3.8f,Color.WHITE);text(detail,1.62f,0xffc9d6f1);
+ }
+ private boolean online(){
+  ConnectivityManager cm=getSystemService(ConnectivityManager.class);
+  NetworkCapabilities net=cm==null?null:cm.getNetworkCapabilities(cm.getActiveNetwork());
+  return net!=null&&net.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+ }
+ private void show(){
+  handler.removeCallbacks(pair);panel.removeAllViews();panel.invalidate();stage.setBackground(new StageArt(step));
+  panel.setTranslationX(unit*1.5f);panel.setAlpha(.75f);panel.animate().translationX(0).alpha(1).setDuration(230).start();
+  switch(step){
+   case 0:
+    boolean prompt=!getPreferences(0).getBoolean("pairPrompt",false);
+    heading("Подключите пульт",prompt?"Если пульт уже работает, нажмите ОК. Иначе через 12 секунд откроется Bluetooth.":"Проверьте стрелки и ОК. Для сопряжения можно использовать USB-клавиатуру.");
+    button("Пульт работает",()->move(1));
+    button("Подключить по Bluetooth",()->open(Settings.ACTION_BLUETOOTH_SETTINGS));
+    if(prompt)handler.postDelayed(pair,12000);break;
+   case 1:
+    heading("Язык и регион","Сейчас выбран "+java.util.Locale.getDefault().getDisplayName());
+    button("Продолжить",()->move(2));button("Изменить язык и регион",()->open(Settings.ACTION_LOCALE_SETTINGS));break;
+   case 2:
+    boolean ok=online();heading("Интернет",ok?"Интернет доступен.":"Выберите сеть Wi-Fi, подключите Ethernet или продолжите без сети.");
+    if(!ok)button("Настроить Wi-Fi",()->open(Settings.ACTION_WIFI_SETTINGS));
+    if(ok)button("Продолжить",this::networkNext);
+    button(ok?"Войти в Google позже":"Продолжить без сети",()->networkChoice(true));
+    if(ok)button("Изменить сеть",()->open(Settings.ACTION_WIFI_SETTINGS));
+    button("Проверить снова",this::show);break;
+   case 3:
+    if(!online()){networkChoice(true);return;}
+    boolean googleReady=supportsGoogle();
+    heading("Аккаунт Google",googleReady?"Для Google Play войдите через системное окно. Можно сделать это позже.":"В этой сборке вход Google пока недоступен. Настройку можно продолжить.");
+    if(googleReady)button("Войти в Google",this::google);
+    button("Пропустить",()->move(4));break;
+   case 4:
+    heading("Часовой пояс","Часовой пояс устройства · "+TimeZone.getDefault().getID());
+    button("Самара  ·  UTC+4",this::samara);
+    button("Другой город и время",()->open(Settings.ACTION_DATE_SETTINGS));
+    button("Оставить системную зону",()->move(5));break;
+   case 5:
+    heading("Экран и звук","Проверьте, видны ли края экрана и правильно ли выбран звуковой выход.");
+    button("Продолжить",()->move(6));button("Изображение",()->open(Settings.ACTION_DISPLAY_SETTINGS));
+    button("Звук",()->open(Settings.ACTION_SOUND_SETTINGS));break;
+   case 6:
+    heading("Всё готово",""+TimeZone.getDefault().getID()+"    ·    "+(online()?"Сеть подключена":"Без сети"));
+    button("На главный экран",this::complete);button("Вернуться к началу",()->move(0));break;
+  }
+ }
+ private void samara(){
+  try{
+   int previous=Settings.Global.getInt(getContentResolver(),Settings.Global.AUTO_TIME_ZONE,1);
+   AlarmManager alarm=getSystemService(AlarmManager.class);
+   if(alarm==null||checkSelfPermission("android.permission.SET_TIME_ZONE")!=PackageManager.PERMISSION_GRANTED)throw new SecurityException();
+   if(!Settings.Global.putInt(getContentResolver(),Settings.Global.AUTO_TIME_ZONE,0))throw new SecurityException();
+   try{alarm.setTimeZone("Europe/Samara");}catch(Exception e){
+    Settings.Global.putInt(getContentResolver(),Settings.Global.AUTO_TIME_ZONE,previous);throw e;
+   }
+   TimeZone.setDefault(null);move(5);
+  }catch(Exception ex){open(Settings.ACTION_DATE_SETTINGS);}
+ }
+ private void complete(){
+  Intent home=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setClassName("studio.varden.tv","studio.varden.tv.Home");
+  try{
+   getPackageManager().getActivityInfo(home.getComponent(),0);
+   if(!Settings.Global.putInt(getContentResolver(),Settings.Global.DEVICE_PROVISIONED,1)||
+      !Settings.Secure.putInt(getContentResolver(),"user_setup_complete",1))throw new SecurityException();
+   startActivity(home);
+   getPackageManager().setComponentEnabledSetting(getComponentName(),PackageManager.COMPONENT_ENABLED_STATE_DISABLED,PackageManager.DONT_KILL_APP);
+   finish();
+  }catch(Exception ex){Toast.makeText(this,"Проверьте системные разрешения и установку VΛRDEN TV",1).show();}
+ }
+}

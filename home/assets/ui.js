@@ -1,0 +1,354 @@
+'use strict';
+const $=s=>document.querySelector(s),tv=window.TV,el=(t,c,text)=>{let n=document.createElement(t);n.className=c||'';n.textContent=text||'';return n};
+const paths={
+ find:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6',
+ tv:'M2 5h20v13H2z M8 21h8',clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l4 2',
+ store:'M4 8h16l1 13H3z M9 10V6a3 3 0 0 1 6 0v4',
+ bt:'M6 7l12 10-6 5V2l6 5L6 17',audio:'M3 9h4l5-5v16l-5-5H3z M16 9q3 3 0 6 M19 6q6 6 0 12',
+ check:'M5 12l5 5L20 6',sync:'M5 5a9 9 0 0 1 16 6 M19 19A9 9 0 0 1 3 13 M5 1v5h5 M19 23v-5h-5',
+ disk:'M3 14h18v6H3z M3 14L6 4h12l3 10 M6 17h1 M10 17h1',
+ info:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 11v5 M12 7h.1',
+
+ gear:'M10 2h4l.6 2.6 2 .9 2.4-1.3 2 3.6-2 1.8v4.8l2 1.8-2 3.6-2.4-1.3-2 .9L14 22h-4l-.6-2.6-2-.9L5 19.8l-2-3.6 2-1.8V9.6L3 7.8l2-3.6 2.4 1.3 2-.9z M15 12a3 3 0 1 0 -6 0a3 3 0 1 0 6 0',
+ grid:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+ home:'M2 11 12 3 22 11 M5 9v12h5v-7h4v7h5V9',
+ heart:'M12 21 3 12C-2 4 8 0 12 7C16 0 26 4 21 12Z',
+ wifi:'M2 8Q12 0 22 8M5 12Q12 6 19 12M8 16Q12 12 16 16M12 20h.1',
+ play:'M6 4 20 12 6 20Z',more:'M5 12h.1M12 12h.1M19 12h.1',back:'M15 5 8 12 15 19'};
+function icon(k){return '<svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="'+(k==='more'?3:1.9)+'" stroke-linejoin="round" stroke-linecap="round" fill="'+(k==='play'?'currentColor':'none')+'"><path d="'+paths[k]+'"/></svg>'}
+const brands={
+ kion:['КИОН','#fc487c','#750176','2.65','https://kion.ru/'],
+ start:['START','#fe4246','#a50025','2.46','https://start.ru/'],
+ ivi:['Иви','#ff376d','#ca003c','3.6','https://www.ivi.ru/'],
+ kp:['Кинопоиск','#ffab19','#f34300','1.76'],
+ okko:['okko','#a84dff','#4900be','3.2'],
+ yt:['YouTube','#fff','#dce4f4','2.04'],
+ vk:['VK Видео','#2694ff','#003fbe','1.96'],
+ wink:['Wink','#ff7039','#ff2600','2.84'],
+ zona:['Zona','#395df4','#182451','2.6'],
+ grid:['Приложения','#37445c','#111728','2']};
+function brand(a){let n=a.name+' '+a.id;return /кино.?поиск|kinopoisk/i.test(n)?'kp':/okko/i.test(n)?'okko':/кион|kion|ru.mts.mtstv/i.test(n)?'kion':/^(start|старт)\b|start\.android|ru\.start\./i.test(n)?'start':/^(иви|ivi)|ru\.ivi\./i.test(n)?'ivi':/^youtube( |$)|youtube\.tv/i.test(n)?'yt':/vk видео|vkvideo/i.test(n)?'vk':/wink|винк/i.test(n)?'wink':/zona|зона/i.test(n)?'zona':''}
+function details(){try{return JSON.parse(tv.system())}catch(e){return {}}}
+let sys=details();
+let connected=tv.online(),prefs=Object.assign({local:true,hideWeather:sys.tz!=='Europe/Samara'},JSON.parse(tv.prefs())),apps=[],dock=[],feed={},channel=[],rows=[],view=0,zone='dock',idx=0,slide=0,row=0,col=0,side=0,modal=null,active=true,delay,rotate,toastTimer,artSeq=0,current='',lastMovie=null;
+if(tv.weather)tv.weather(!prefs.hideWeather);
+let interacted=false;
+const grid={id:'grid',service:'grid',name:'Приложения'};
+const save=()=>tv.save(JSON.stringify(prefs)),pkg=s=>apps.find(a=>a.service===s);
+function note(t){$('#notice').textContent=t;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#notice').textContent='',2900)}
+function clock(){
+ let d=new Date();if(!prefs.local)d=new Date(d.getTime()+(240+d.getTimezoneOffset())*60000);
+ $('#time').textContent=('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2);
+ $('#date').textContent=d.toLocaleDateString('ru-RU',{weekday:'short',day:'numeric',month:'short'});
+ $('#weather').textContent=connected&&!prefs.hideWeather&&feed.temp?'Самара  '+feed.temp:'';
+ $('#network').innerHTML=connected?(sys.network==='Ethernet'?'Ethernet':icon('wifi')):'Офлайн';
+}
+function listFor(a){if(!a||!connected)return [];return channel.filter(x=>x.pkg===a.id&&!x.resume).concat(feed[a.service]||[])}
+function service(m){return (brands[m.service]||[])[0]||m.provider||''}
+function networkChanged(){
+ if(!active)return;let next=tv.online();if(next===connected)return;
+ connected=next;sys=details();slide=0;if(!next&&view){zone='dock';view=0}syncFeeds();
+ if(next)tv.reload();
+}
+function resumeUI(){active=true;sys=details();networkChanged();clock();schedule();syncFeeds();if(modal&&modal.label==='Настройки')settings(modal.pos)}
+function refresh(){
+ connected=tv.online();
+ apps=JSON.parse(tv.list());apps.forEach(a=>a.service=brand(a));syncFeeds()
+}
+function syncFeeds(){
+ let prev=dock[idx]&&dock[idx].id;
+ feed=JSON.parse(tv.feeds());channel=JSON.parse(tv.channelList());
+ channel.forEach(m=>{let a=apps.find(a=>a.id===m.pkg);if(a){m.service=a.service;m.provider=a.name}});
+ let base=apps.slice().sort((a,b)=>Number(!!listFor(b).length)-Number(!!listFor(a).length)||Number(!!b.service)-Number(!!a.service)||a.name.localeCompare(b.name));
+ let web=!connected||prefs.noWeb?[]:['kion','start','ivi'].filter(s=>!pkg(s)&&feed[s]&&feed[s].length).map(s=>({id:'web-'+s,name:brands[s][0],service:s,web:true}));
+ let pool=base.filter(a=>listFor(a).length).concat(web,base.filter(a=>!listFor(a).length));
+ let pins=(prefs.pins||[]).map(id=>pool.find(a=>a.id===id)).filter(Boolean);
+ dock=pins.concat(pool.filter(a=>!pins.includes(a))).slice(0,5).concat(grid);
+ idx=Math.max(0,dock.findIndex(a=>a.id===prev));if(prev==='grid'&&dock.length>1&&zone==='dock'&&!interacted)idx=0;
+ if(zone==='hero'&&!view&&!listFor(dock[idx]).length)zone='dock';
+ rebuild();clock();render();schedule()
+}
+function rebuild(){
+ rows=[];function add(name,items){if(items.length)rows.push({name,items})}
+ add('Продолжить просмотр',channel.filter(m=>m.resume));
+ add('Мой список',prefs.saved||[]);
+ let shelves=[];
+ for(let a of apps){let items=channel.filter(m=>m.pkg===a.id&&!m.resume);if(items.length)shelves.push({name:a.name,items})}
+ for(let s of ['kion','start','ivi'])if((!prefs.noWeb||pkg(s))&&feed[s]&&feed[s].length)shelves.push({name:brands[s][0],items:feed[s]});
+ let mixed=[];for(let j=0;j<20;j++)for(let r of shelves)if(r.items[j])mixed.push(r.items[j]);
+ add('Фильмы и сериалы',mixed);rows.push(...shelves);
+ if(!rows.length&&view)goHome();
+ row=Math.max(0,Math.min(row,rows.length-1));col=Math.min(col,rows.length?rows[row].items.length-1:0);
+}
+function art(m){return 'https://art.varden.invalid/'+encodeURIComponent(m.image)}
+function picture(m){
+ let url=m&&m.image||'';if(current===url&&url)return;current=url;
+ let seq=++artSeq;clearTimeout(delay);let scene=$('#scene');
+ if(!url){scene.innerHTML='';return}
+ delay=setTimeout(()=>{
+  let img=new Image();img.onload=()=>{if(seq!==artSeq)return;if(img.naturalHeight>img.naturalWidth)img.className='portrait';
+  while(scene.children.length>1)scene.removeChild(scene.firstChild);
+  scene.appendChild(img);setTimeout(()=>{if(seq===artSeq)while(scene.children.length>1)scene.removeChild(scene.firstChild)},420)};
+  img.onerror=()=>{if(seq===artSeq){scene.innerHTML='';current='';let a=dock[idx];if(a&&a!==grid)$('#identity').appendChild(tile(a))}};img.src=art(m);
+ },prefs.light?15:66)
+}
+function title(m,a){
+ lastMovie=m;picture(m);let b=brands[m?m.service:a.service],t=m?m.name:a.name;
+ document.body.style.setProperty('--tone',b?b[2]:'#284778');
+ let logo=$('#identity');logo.innerHTML='';
+ if(!m&&a!==grid){
+  let badge=tile(a);badge.tabIndex=-1;logo.appendChild(badge)
+ }
+ $('#service').textContent=m?service(m):connected?'VΛRDEN TV':'БЕЗ СЕТИ';
+ $('#service').style.color=b&&b[1]!=='#fff'?b[1]:'#fff';
+ $('h1').textContent=t;$('h1').style.fontSize=(t.length>38?2.65:t.length>24?3.32:t.length>16?4.02:4.95)+'vw';
+ $('#meta').textContent=m?[m.year,m.genre].filter(Boolean).join('   •   '):a===grid?'Все приложения и настройки':'Открыть приложение';
+ if(m&&m.rating)$('#meta').insertBefore(el('em','','★ '+m.rating),$('#meta').firstChild);
+ if(m&&m.age)$('#meta').appendChild(el('i','',m.age));
+}
+function tile(a){
+ let b=brands[a.service],t=el('button','tile');
+ if(b){
+  t.style.backgroundImage='linear-gradient(140deg,'+b[1]+','+b[2]+')';t.style.setProperty('--glow',b[1]+'87');t.style.fontSize=b[3]+'vw';
+  if(a.service==='grid')t.innerHTML=icon('grid');
+  else if(a.service==='yt')t.innerHTML='<span style="color:#111"><b style="background:red;color:white;padding:.05em .36em;border-radius:.34em;font-size:.73em">▶</b> YouTube</span>';
+  else t.textContent=b[0];
+  if(a.web)t.appendChild(el('span','badge','Веб'));
+ }else{if(a.icon){let img=new Image();img.src=a.icon;t.appendChild(img);}t.appendChild(el('small','',a.name))}
+ return t
+}
+function focus(btn,on){btn.classList.toggle('focus',on)}
+function render(){
+ let f=$('footer'),a=dock[idx]||grid,lib=!!view;
+ document.body.className=(lib?'library ':'')+(prefs.light?'slow':'');
+ focus($('#gear'),zone==='gear');focus($('#find'),zone==='find');$('#actions').innerHTML='';
+ if(!lib){
+  let films=listFor(a).slice(0,6);if(slide>=films.length)slide=0;
+  title(films[slide],a);
+  let dots=$('#indicators');dots.innerHTML='';films.forEach((x,j)=>dots.appendChild(el('b',j===slide?'on':'')));
+  let sign=JSON.stringify(dock.map(x=>[x.id,x.name,(x.icon||'').length]));
+  if(f.dataset.key!==sign){f.dataset.key=sign;f.innerHTML='';let line=el('div','strip');line.style.justifyContent=dock.length===6?'space-between':'flex-start';
+   dock.forEach((x,i)=>{let t=tile(x);if(dock.length<6)t.style.marginRight='1.35vw';t.onclick=()=>{if(idx===i)openApp(x);else{idx=i;slide=0;render()}};line.appendChild(t)});f.appendChild(line)}
+  Array.from(f.querySelectorAll('button')).forEach((t,i)=>focus(t,idx===i&&zone==='dock'));
+  if(zone==='hero')actions(films[slide]);
+ }else{
+  let r=rows[row],m=r.items[col];title(m,a);actions(m);
+  Array.from($('aside').children).forEach((b,i)=>focus(b,zone==='side'&&side===i));
+  let start=Math.max(0,Math.min(col-1,r.items.length-4)),part=r.items.slice(start,start+4);
+  let sign='row'+row+'-'+start+JSON.stringify(part.map(x=>x.url||x.target));
+  if(f.dataset.key!==sign){
+   f.dataset.key=sign;f.innerHTML='';f.appendChild(el('h2','',r.name));
+   let line=el('div','strip');line.style.justifyContent=part.length===4?'space-between':'flex-start';
+   part.forEach((x,j)=>{let c=el('button','card'),pic=new Image();pic.src=art(x);pic.onerror=()=>pic.remove();c.appendChild(pic);
+    let overlay=el('div');overlay.appendChild(el('b','',service(x)));overlay.appendChild(el('span','',x.name));c.appendChild(overlay);
+    if(part.length<4)c.style.marginRight='1.5vw';c.onclick=()=>play(x);if(x.progress>0){let bar=el('div','track');bar.style.cssText='top:auto;width:auto;height:.25vw;padding:0';let pct=el('i');pct.style.width=Math.min(100,x.progress)+'%';bar.appendChild(pct);c.appendChild(bar)}line.appendChild(c)
+   });f.appendChild(line)
+  }
+  Array.from(f.querySelectorAll('button')).forEach((t,i)=>focus(t,zone==='row'&&i+start===col))
+ }
+}
+function play(m){if(m)tv.movie(m.url||m.target,m.pkg||(pkg(m.service)||{}).id||'')}
+function actions(m){
+ if(!m)return;
+ let open=el('button');open.innerHTML=icon('play')+'Открыть';open.onclick=()=>play(m);focus(open,zone==='hero');
+ let heart=el('button');heart.innerHTML=icon('heart');focus(heart,zone==='save');
+ if((prefs.saved||[]).some(x=>x.url===m.url&&x.pkg===m.pkg&&x.target===m.target))heart.firstChild.style.fill='currentColor';
+ heart.onclick=()=>bookmark(m);$('#actions').append(open,heart)
+}
+function bookmark(m){
+ if(!m)return;let saved=prefs.saved||[],i=saved.findIndex(x=>x.url===m.url&&x.pkg===m.pkg&&x.target===m.target);
+ if(i<0)saved.unshift(m);else saved.splice(i,1);prefs.saved=saved.slice(0,50);save();rebuild();render();note(i<0?'Добавлено в мой список':'Убрано из списка')
+}
+function openApp(a){if(a===grid)allApps();else if(a.web)library(brands[a.service][0]);else tv.launch(a.id)}
+function library(name){
+ if(!connected){note('Нет интернета · доступны установленные приложения');return}
+ if(!rows.length){note('Пока нет подборок. Проверьте сеть');return}
+ row=Math.max(0,rows.findIndex(r=>r.name===name));col=0;zone='row';view=1;render()
+}
+function goHome(){closeMenu();zone='dock';view=0;slide=0;render();schedule()}
+function schedule(){clearInterval(rotate);if(!prefs.fixed&&active)rotate=setInterval(()=>{if(zone==='dock'&&!modal&&listFor(dock[idx]).length>1){slide++;render()}},10500)}
+function pauseUI(){active=false;clearInterval(rotate)}
+function closeMenu(){modal=null;$('#layer').innerHTML=''}
+function menu(label,items,hint='',pos=0,wide=false,back=null){
+ closeMenu();if(!items.length){note('Список пока пуст');return}
+ modal={label,items,hint,pos,wide,back};let s=el('section',wide?'wide':'drawer');
+ if(!wide)s.appendChild(el('h3','','VΛRDEN   /   TV'));s.appendChild(el('h2','',label));
+ let start=wide?Math.floor(pos/18)*18:0;
+ items.slice(start,start+18).forEach(([name,fn,glyph,value],i)=>{let b=wide?tile(name):el('button');
+ if(!wide){
+  b.innerHTML=icon(glyph||'more');b.appendChild(el('strong','',name));if(value)b.appendChild(el('span','',value));
+  let arrow=el('div');arrow.innerHTML=icon('back');arrow.firstChild.setAttribute('class','arrow');b.appendChild(arrow)
+ }b.onclick=()=>{closeMenu();fn()};focus(b,i+start===pos);s.appendChild(b)});
+ if(wide&&items.length>18)hint+='     ·     '+(1+Math.floor(pos/18))+' / '+Math.ceil(items.length/18);if(hint)s.appendChild(el('p','',hint));$('#layer').appendChild(s)
+}
+function pin(a){
+ let order=dock.filter(x=>x!==grid&&x.id!==a.id).map(x=>x.id);prefs.pins=[a.id,...order].slice(0,5);save();syncFeeds();idx=slide=0;goHome()
+}
+function options(a){
+ if(a===grid)return settings();
+ menu(a.name,[['Открыть',()=>openApp(a)],['Поставить первым',()=>pin(a)],['Все приложения',allApps],['Настройки',settings]])
+}
+function allApps(){
+ menu('Приложения',apps.concat([{id:'settings',name:'Настройки Android',service:'grid'}]).map(a=>[a,()=>tv.launch(a.id)]),'OK — открыть    ·    Меню — поставить первым',0,true)
+}
+function stores(){
+ function launchStore(play){
+  const app=apps.find(a=>play?a.id==='com.android.vending':a.id==='ru.vk.store'||/^rustore( tv)?$/i.test(a.name.trim()));
+  if(app)tv.launch(app.id);else note((play?'Google Play':'RuStore')+' не найден в списке приложений')
+ }
+ menu('Аккаунты и магазины',[['Войти в Google',()=>tv.launch('google'),'store'],['Google Play',()=>launchStore(true),'store'],['RuStore',()=>launchStore(false),'store'],['Аккаунты Android',()=>tv.launch('accounts'),'gear']],'Для входа откроется системное окно Android.',0,false,()=>settings(3))
+}
+function settings(pos=0){
+ sys=details();
+ menu('Настройки',[
+ ['Сеть и интернет',()=>tv.launch('wifi'),'wifi',connected?(sys.network||'В сети'):'Офлайн'],
+ ['Пульты и Bluetooth',()=>tv.launch('bt'),'bt'],
+ ['Экран и звук',av,'tv',sys.mode],
+ ['Аккаунты и магазины',stores,'store'],
+ ['Приложения',()=>tv.launch('apps-panel'),'grid'],
+ ['Главный экран',()=>display(),'home'],
+ ['Дата, время и язык',timePanel,'clock',$('#time').textContent],
+ ['Система',systemPanel,'gear',sys.name],
+ ['Все настройки Android',()=>tv.launch('settings'),'more']
+ ],'VΛRDEN TV   ·   0.5   /   Разработка',Number.isInteger(pos)?pos:0)
+}
+function av(){menu('Экран и звук',[
+ ['Изображение',()=>tv.launch('screen'),'tv'],['Звуковой выход',()=>tv.launch('sound'),'audio'],
+ ['Специальные возможности',()=>tv.launch('access'),'gear']
+ ],sys.mode?'Текущий режим Android   ·   '+sys.mode:'Выберите режим в настройках устройства.',0,false,()=>settings(2))}
+function systemPanel(){
+ sys=details();
+ menu('Система',[
+ ['Об устройстве',()=>tv.launch('about'),'info',sys.version?'Android '+sys.version:''],
+ ['Хранилище',()=>tv.launch('storage'),'disk'],
+ ['Обновление системы',updatePanel,'sync'],
+ ['Настройки Android',()=>tv.launch('settings'),'gear']
+ ],[sys.name,sys.build].filter(Boolean).join('   ·   '),0,false,()=>settings(7))
+}
+function updatePanel(){
+ sys=details();
+ let drives=typeof sys.removable==='number'?'Съёмных разделов в Android — '+sys.removable+'. ':'';
+ menu('Обновление системы',[
+ ['Настройки обновлений',()=>tv.launch('updates'),'sync'],
+ ['Проверить хранилище',()=>tv.launch('storage'),'disk'],
+ ['Назад',systemPanel,'back']
+ ],drives+'Установкой управляет системный мастер устройства. Открытие настроек не запускает установку.',0,false,systemPanel)
+}
+function timePanel(pos=0){
+ menu('Дата, время и язык',[
+ ['Дата и часовой пояс',()=>tv.launch('clock'),'clock',sys.tz],
+ ['Язык и регион',()=>tv.launch('locale'),'gear'],
+ ['Часы на главной',()=>{prefs.local=!prefs.local;save();clock();timePanel(2)},'clock',prefs.local?'Системные':'Самара'],
+ ['Погода Самары',()=>{prefs.hideWeather=!prefs.hideWeather;save();if(tv.weather)tv.weather(!prefs.hideWeather);clock();timePanel(3)},'info',prefs.hideWeather?'Выкл':'Вкл']
+ ],'Источник погоды — Open-Meteo. Координаты устройства не нужны.',pos,false,()=>settings(6))
+}
+function display(pos=0){
+ function flip(k,p){prefs[k]=!prefs[k];save();syncFeeds();display(p)}
+ menu('Главный экран',[
+ ['Автосмена афиш',()=>flip('fixed',0),'sync',prefs.fixed?'Выкл':'Вкл'],
+ ['Облегчённый режим',()=>flip('light',1),'tv',prefs.light?'Вкл':'Выкл'],
+ ['Веб-подборки без приложений',()=>flip('noWeb',2),'grid',prefs.noWeb?'Выкл':'Вкл'],
+ ['Обновить подборки',()=>{if(connected)tv.reload();note(connected?'Обновляем каталоги':'Нет подключения к интернету')},'sync'],
+ ['Вернуть порядок приложений',()=>{prefs.pins=[];save();syncFeeds();idx=0;goHome()},'grid'],
+ ['Выбор главного экрана',()=>tv.launch('home'),'home']
+ ],'Облегчённый режим отключает анимации и отражения.',pos,false,()=>settings(5))
+}
+const layout=['АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ-. ','ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'];
+let query='',lang=0;
+function search(){query='';lang=0;findScreen(0)}
+function findScreen(pos){
+ let found=[],seen=new Set(),term=query.trim().toLowerCase().replace(/ё/g,'е');
+ function match(t){return t.toLowerCase().replace(/ё/g,'е').includes(term)}
+ apps.forEach(a=>{if(match(a.name))found.push([a.name,()=>tv.launch(a.id)])});
+ if(connected)for(let r of rows)for(let item of r.items){
+  let id=item.url||item.target;if(!item.name||seen.has(id)||!match(item.name))continue;
+  seen.add(id);found.push([item.name+'   ·   '+service(item),()=>play(item)])
+ }
+ let keys=Array.from(layout[lang]).concat([lang?'АБВ':'ABC / 123','Пробел','Стереть']);
+ closeMenu();let s=el('section','finder'),cols=el('div','cols'),kb=el('div','keys'),hits=el('div','hits');
+ s.appendChild(el('h2','',query?query+'▏':'Поиск фильмов и приложений'));
+ cols.append(kb,hits);s.appendChild(cols);
+ modal={search:true,pos,keys,found:found.slice(0,5)};
+ keys.forEach((v,i)=>{let b=el('button',i>35?'long':'',v===' '?'␣':v);focus(b,i===pos);b.onclick=()=>{modal.pos=i;searchKey('Enter')};kb.appendChild(b)});
+ found.slice(0,5).forEach(([label,fn],i)=>{let b=el('button','',label);focus(b,pos===39+i);b.onclick=()=>{closeMenu();fn()};hits.appendChild(b)});
+ if(!found.length)hits.appendChild(el('p','','Совпадений пока нет'));
+ s.appendChild(el('p','',connected?'Поиск по установленным приложениям и загруженным подборкам':'Офлайн · поиск по установленным приложениям'));
+ $('#layer').appendChild(s)
+}
+function searchKey(k){
+ let {pos:p,keys,found}=modal;if(k==='Escape')return closeMenu();
+ if(k==='Enter'){
+  if(p>=39){let hit=found[p-39];closeMenu();if(hit)hit[1]();return}
+  if(p===36)lang=1-lang;else if(p===38)query=query.slice(0,-1);else if(query.length<24)query+=p===37?' ':keys[p];
+  return findScreen(p)
+ }
+ let q=p;
+ if(p>=39){
+  if(k==='Left')q=p===43?38:(p-39)*9+8;
+  if(k==='Up'&&p>39)q--;if(k==='Down'&&p<38+found.length)q++
+ }else{
+  let r=p<36?Math.floor(p/9):4, c=p<36?p%9:(p-36)*3+1;
+  if(k==='Up'&&r)q=(r-1)*9+c;
+  if(k==='Down'&&r<4)q=r===3?36+Math.floor(c/3):p+9;
+  if(k==='Left'&&(p<36?c>0:p>36))q--;
+  if(k==='Right'){
+   if(p<36?c<8:p<38)q++;else if(found.length)q=39+Math.min(r,found.length-1)
+  }
+ }
+ if(q!==p){let b=$('.finder').querySelectorAll('button');focus(b[p],false);focus(b[q],true);modal.pos=q}
+}
+const nav=[['home',goHome],['find',search],['grid',allApps],['heart',()=>rows.some(r=>r.name==='Мой список')?library('Мой список'):note('Добавьте фильм кнопкой ♡')],['gear',settings]];
+nav.forEach(([k,fn])=>{let t=el('button');t.innerHTML=icon(k);t.onclick=fn;$('aside').appendChild(t)});
+$('#gear').innerHTML=icon('gear');$('#gear').onclick=()=>settings();$('#find').innerHTML=icon('find');$('#find').onclick=search;
+function key(k){
+ interacted=true;
+ if(modal&&modal.search)return searchKey(k);
+ if(modal){
+  let {label,items,hint,pos,wide}=modal;
+  if(k==='Escape'){let back=modal.back;closeMenu();return back&&back()}
+  if(k==='Enter'){$('section .focus').click();return}
+  if(k==='Menu'&&wide){let a=items[pos][0];closeMenu();return a.id==='settings'?settings():options(a)}
+  let n=wide?6:1,step=({Left:-1,Right:1,Up:-n,Down:n})[k]||0;
+  let next=Math.max(0,Math.min(items.length-1,pos+step));
+  if(wide&&Math.floor(next/18)!==Math.floor(pos/18))return menu(label,items,hint,next,wide,modal.back);
+  const buttons=$('section').querySelectorAll('button');focus(buttons[pos%18],false);focus(buttons[next%18],true);modal.pos=next;return
+ }
+ schedule();
+ if(k==='Escape')return goHome();
+ if(k==='Menu')return zone==='dock'?options(dock[idx]):settings();
+ let r=rows[row],films=listFor(dock[idx]).slice(0,6);
+ if(zone==='dock'){
+  if(k==='Enter')return openApp(dock[idx]);
+  if(k==='Down')return library();
+  if(k==='Up')zone=films.length?'hero':'gear';
+  if(k==='Left'||k==='Right'){idx=(idx+dock.length+(k==='Left'?-1:1))%dock.length;slide=0}
+ }else if(zone==='gear'){
+  if(k==='Enter')return settings();
+  if(k==='Down')zone=view?'row':'dock';
+  if(k==='Left')zone='find';
+ }else if(zone==='find'){
+  if(k==='Enter')return search();
+  if(k==='Right')zone='gear';
+  if(k==='Down'||k==='Left')zone=view?'row':'dock';
+ }else if(zone==='hero'||zone==='save'){
+  if(k==='Enter')return zone==='hero'?play(lastMovie):bookmark(lastMovie);
+  if(k==='Up')zone='gear';
+  if(k==='Down')zone=view?'row':'dock';
+  if(k==='Right'){if(zone==='save'&&!view&&films.length){slide=(slide+1)%films.length;zone='hero'}else zone='save'}
+  if(k==='Left'){if(zone==='save')zone='hero';else if(view)zone='side';else if(films.length)slide=(slide+films.length-1)%films.length}
+ }else if(zone==='row'){
+  if(k==='Up'){if(!row)zone='hero';else{row--;col=0}}
+  if(k==='Down'&&row<rows.length-1){row++;col=0}
+  if(k==='Left'){if(col)col--;else{zone='side';side=0}}
+  if(k==='Right'&&col<r.items.length-1)col++;
+  if(k==='Enter')return play(lastMovie)
+ }else if(zone==='side'){
+  if(k==='Right')zone='row';
+  if(k==='Down')side=Math.min(side+1,nav.length-1);
+  if(k==='Up')side=Math.max(0,side-1);
+  if(k==='Enter')return nav[side][1]()
+ }
+ render()
+}
+document.onkeydown=e=>{e.preventDefault();key(e.key.replace('Arrow','').replace('ContextMenu','Menu'))};
+setInterval(clock,15000);setInterval(networkChanged,4000);refresh();

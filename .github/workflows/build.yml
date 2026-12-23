@@ -1,41 +1,29 @@
-name: Android APK
+name: Varden system modules
 on:
   push:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  build:
+  verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-      - name: Verify Android SDK
+      - name: Check host tests, boot animation, resources and system component sources
+        shell: bash
         run: |
-          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          if [ ! -d "$SDK/platforms/android-35" ] || [ ! -d "$SDK/build-tools/35.0.0" ]; then
-            "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "build-tools;35.0.0"
+          set -eu
+          python3 -m pip install --user playwright==1.51.0
+          export CHROME="$(command -v google-chrome)"
+          python3 boot/build.py
+          if ! test -f "$ANDROID_HOME/platforms/android-35/android.jar" || ! test -x "$ANDROID_HOME/build-tools/35.0.0/aapt2"; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
           fi
-          ls "$SDK/platforms"
-      - name: Restore signing key
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release-key.p12"
-          chmod 600 "$RUNNER_TEMP/release-key.p12"
-      - name: Build signed release APK
-        env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/release-key.p12
-        run: gradle :app:assembleRelease --stacktrace
-      - uses: actions/upload-artifact@v4
-        with:
-          name: dexp-launcher-release
-          path: app/build/outputs/apk/release/*.apk
-          if-no-files-found: error
+          bash tools/check.sh
