@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.View;
+import android.util.Log;
 import android.widget.Button;
 import java.util.TimeZone;
 
@@ -36,22 +37,26 @@ public final class ZoneCheck extends Instrumentation {
             require(!before.equals("Europe/Samara"), "AVD must start outside Samara");
             automation = getUiAutomation();
             automation.adoptShellPermissionIdentity("android.permission.SET_TIME_ZONE");
-            Activity activity = startActivitySync(new Intent(Intent.ACTION_MAIN)
-                .setClassName("studio.varden.setup", "studio.varden.setup.FirstRun")
+            Log.i("VardenLab", "Restoring from " + before);
+            String component="studio.varden.setup.FirstRun";
+            ActivityMonitor observer=addMonitor(component,null,false);
+            getTargetContext().startActivity(new Intent(Intent.ACTION_MAIN)
+                .setClassName("studio.varden.setup",component)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
-            waitForIdleSync();
-            SystemClock.sleep(600);
+            Activity activity=waitForMonitorWithTimeout(observer,12000);
+            require(activity!=null,"Setup did not resume");
+            SystemClock.sleep(900);
             String[] label = {""};
             boolean[] accepted = {false};
             runOnMainSync(() -> {
                 View focus = activity.getCurrentFocus();
                 if (focus instanceof Button) {
                     label[0] = ((Button)focus).getText().toString();
+                    Log.i("VardenLab","Restored city step: "+label[0]);
                     if (label[0].startsWith("Самара")) accepted[0] = focus.performClick();
                 }
             });
             require(accepted[0], "Saved step not restored, focused " + label[0]);
-            waitForIdleSync();
             for (int i=0; i<30 && !zone().equals("Europe/Samara"); i++) SystemClock.sleep(150);
             require(zone().equals("Europe/Samara"), "System timezone unchanged after selecting Samara");
             require(Settings.Global.getInt(activity.getContentResolver(),
