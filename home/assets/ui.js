@@ -125,14 +125,16 @@ function tile(a){
  let b=brands[a.service],t=el('button','tile');
  if(b){
   t.style.backgroundImage='linear-gradient(140deg,'+b[1]+','+b[2]+')';t.style.setProperty('--glow',b[1]+'87');t.style.fontSize=b[3]+'vw';
-  if(a.service==='grid')t.innerHTML=icon('grid');
+  if(a.service==='grid'){t.setAttribute('aria-label','Все приложения');t.innerHTML=icon('grid')}
   else if(a.service==='yt')t.innerHTML='<span style="color:#111"><b style="background:red;color:white;padding:.05em .36em;border-radius:.34em;font-size:.73em">▶</b> YouTube</span>';
   else t.textContent=b[0];
   if(a.web)t.appendChild(el('span','badge','Веб'));
  }else{t.classList.add('appicon');if(a.icon){let img=new Image();img.src=a.icon;t.appendChild(img);}t.appendChild(el('small','',a.name))}
  return t
 }
-function focus(btn,on){btn.classList.toggle('focus',on)}
+function focus(btn,on){
+ if(btn.classList.contains('focus')!==on){btn.classList.toggle('focus',on);btn.setAttribute('aria-current',on?'true':'false')}
+}
 function render(){
  let f=$('footer'),a=dock[idx]||grid,lib=!!view;
  document.body.className=(lib?'library ':'')+(prefs.light?'slow':'');
@@ -167,7 +169,7 @@ function sameMovie(a,b){return a.url? a.url===b.url : !!a.target&&a.target===b.t
 function actions(m){
  if(!m)return;
  let open=el('button');open.innerHTML=icon('play')+'Открыть';open.onclick=()=>play(m);focus(open,zone==='hero');
- let heart=el('button');heart.innerHTML=icon('heart');focus(heart,zone==='save');
+ let heart=el('button');heart.setAttribute('aria-label','Мой список');heart.innerHTML=icon('heart');focus(heart,zone==='save');
  if((prefs.saved||[]).some(x=>sameMovie(x,m)))heart.firstChild.style.fill='currentColor';
  heart.onclick=()=>bookmark(m);$('#actions').append(open,heart)
 }
@@ -185,6 +187,10 @@ function goHome(){closeMenu();zone='dock';view=0;slide=0;render();schedule()}
 function schedule(){clearInterval(rotate);if(!prefs.fixed&&active)rotate=setInterval(()=>{if(zone==='dock'&&!modal&&listFor(dock[idx]).length>1){slide++;render()}},10500)}
 function pauseUI(){active=false;clearInterval(rotate)}
 function closeMenu(){modal=null;$('#layer').innerHTML=''}
+function showPanel(s,title){
+ s.tabIndex=-1;s.setAttribute('role','dialog');s.setAttribute('aria-modal','true');s.setAttribute('aria-label',title);
+ $('#layer').appendChild(s);s.focus()
+}
 function menu(label,items,hint='',pos=0,wide=false,back=null){
  closeMenu();if(!items.length){note('Список пока пуст');return}
  modal={label,items,hint,pos,wide,back};let s=el('section',wide?'wide':'drawer');
@@ -195,7 +201,7 @@ function menu(label,items,hint='',pos=0,wide=false,back=null){
   b.innerHTML=icon(glyph||'more');b.appendChild(el('strong','',name));if(value)b.appendChild(el('span','',value));
   let arrow=el('div');arrow.innerHTML=icon('back');arrow.firstChild.setAttribute('class','arrow');b.appendChild(arrow)
  }b.onclick=()=>{closeMenu();fn()};focus(b,i+start===pos);s.appendChild(b)});
- if(wide&&items.length>18)hint+='     ·     '+(1+Math.floor(pos/18))+' / '+Math.ceil(items.length/18);if(hint)s.appendChild(el('p','',hint));$('#layer').appendChild(s)
+ if(wide&&items.length>18)hint+='     ·     '+(1+Math.floor(pos/18))+' / '+Math.ceil(items.length/18);if(hint)s.appendChild(el('p','',hint));showPanel(s,label)
 }
 function pin(a){
  let order=dock.filter(x=>x!==grid&&x.id!==a.id).map(x=>x.id);prefs.pins=[a.id,...order].slice(0,5);save();syncFeeds();idx=slide=0;goHome()
@@ -290,7 +296,7 @@ function findScreen(pos){
  found.slice(0,5).forEach(([label,fn],i)=>{let b=el('button','',label);focus(b,pos===39+i);b.onclick=()=>{closeMenu();fn()};hits.appendChild(b)});
  if(!found.length)hits.appendChild(el('p','','Совпадений пока нет'));
  s.appendChild(el('p','',connected?'Поиск по установленным приложениям и загруженным подборкам':'Офлайн · поиск по установленным приложениям'));
- $('#layer').appendChild(s)
+ showPanel(s,'Поиск фильмов и приложений')
 }
 function searchKey(k){
  let {pos:p,keys,found}=modal;if(k==='Escape')return closeMenu();
@@ -316,6 +322,8 @@ function searchKey(k){
 }
 const nav=[['home',goHome],['find',search],['grid',allApps],['heart',()=>rows.some(r=>r.name==='Мой список')?library('Мой список'):note('Добавьте фильм кнопкой ♡')],['gear',settings]];
 nav.forEach(([k,fn])=>{let t=el('button');t.innerHTML=icon(k);t.onclick=fn;$('aside').appendChild(t)});
+$('#gear').setAttribute('aria-label','Настройки');
+$('#find').setAttribute('aria-label','Поиск');
 $('#gear').innerHTML=icon('gear');$('#gear').onclick=()=>settings();$('#find').innerHTML=icon('find');$('#find').onclick=search;
 function key(k){
  interacted=true;

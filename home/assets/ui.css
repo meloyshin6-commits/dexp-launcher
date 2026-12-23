@@ -158,3 +158,5 @@ aside button{margin:.86vw 0}
 #identity .tile.appicon img{width:7.45vw;height:7.45vw;margin-bottom:2.1vw}
 #identity .tile.appicon small{display:block;font-size:1.55vw;font-weight:600;bottom:2.41vw;max-width:83%}
 #identity .tile.appicon:after{display:none}
+/* A focusable modal root keeps Android WebView accessibility anchored to the active panel. */
+#layer section:focus{outline:none}

@@ -53,13 +53,22 @@ adb install "$d/home-aligned.apk"
 adb install "$d/Setup-aligned.apk"
 shot(){
  sleep 1
- adb shell uiautomator dump /sdcard/varden-lab.xml >/dev/null
- adb exec-out cat /sdcard/varden-lab.xml > "$d/window"
- grep -Fq "$2" "$d/window" || { head -c 900 "$d/window"; exit 1; }
- sleep 0.6
- adb exec-out screencap -p > "lab-shots/$1.png"
- test -s "lab-shots/$1.png"
- echo "OK $1"
+ for attempt in 1 2 3;do
+   if adb shell uiautomator dump /sdcard/varden-lab.xml >/dev/null;then
+     adb exec-out cat /sdcard/varden-lab.xml > "$d/window"
+   else
+     : > "$d/window"
+   fi
+   sleep 0.6
+   adb exec-out screencap -p > "lab-shots/$1.png"
+   test -s "lab-shots/$1.png"
+   if grep -Fq "$2" "$d/window";then echo "OK $1";return 0;fi
+   grep -Eo '(text|content-desc)="[^"]+"' "$d/window" | head -c 460 || true
+   sleep 1
+ done
+ adb shell dumpsys window windows | grep mCurrentFocus || true
+ adb logcat -d -t 1500 | grep -Ei 'chromium|AndroidRuntime|VardenWindow' | tail -22 || true
+ return 1
 }
 adb shell am start -W -n studio.varden.setup/.FirstRun
 adb shell input keyevent 19
@@ -91,9 +100,17 @@ if cmp -s lab-shots/08-home.png lab-shots/09-settings.png; then
  echo "No visible settings transition"
  exit 1
 fi
-adb shell input keyevent 20 20 23
+adb shell input keyevent 20
+sleep 0.4
+adb shell input keyevent 20
+sleep 0.4
+adb shell input keyevent 23
 shot 10-sound "Звуковой выход"
-adb shell input keyevent 4 4
+adb shell input keyevent 4
+sleep 0.5
+adb shell input keyevent 4
 sleep 1
-adb shell input keyevent 21 23
+adb shell input keyevent 21
+sleep 0.5
+adb shell input keyevent 23
 shot 11-search "Поиск фильмов и приложений"
