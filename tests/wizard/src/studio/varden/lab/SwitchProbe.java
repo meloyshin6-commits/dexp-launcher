@@ -18,45 +18,73 @@ import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import java.io.DataInputStream;
 import java.nio.ByteBuffer;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicIntegerArray;
+import java.util.concurrent.atomic.AtomicLongArray;
 
 /** AVD-only foreground playback. No network, launcher assets or real account data. */
 public final class SwitchProbe extends Activity implements SurfaceHolder.Callback {
     static final String TAG="VardenAvTest";
     static final int PART=45, FRAMES=PART*3;
     private Thread worker;
+    private SurfaceView video;
     private VardenCard card;
     private int stage=-1;
-    private final AtomicIntegerArray overlayDraws=new AtomicIntegerArray(3);
-    private final AtomicIntegerArray concurrentFrames=new AtomicIntegerArray(3);
+    private final AtomicLongArray committed=new AtomicLongArray(3);
+    private final AtomicLongArray replaced=new AtomicLongArray(3);
+    private final AtomicLongArray renderedAt=new AtomicLongArray(FRAMES);
+    private final CountDownLatch lastFrame=new CountDownLatch(1);
     private final AtomicIntegerArray rendered=new AtomicIntegerArray(3);
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        SurfaceView view=new SurfaceView(this);
-        view.getHolder().addCallback(this);
+        video=new SurfaceView(this);
+        video.getHolder().addCallback(this);
         FrameLayout root=new FrameLayout(this);
-        root.addView(view,new FrameLayout.LayoutParams(-1,-1));
-        view.setFocusableInTouchMode(true);
+        root.addView(video,new FrameLayout.LayoutParams(-1,-1));
+        video.setFocusableInTouchMode(true);
         card=new VardenCard(this);
         card.hideNow();
         FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);
         lp.topMargin=card.margin();root.addView(card,lp);
         setContentView(root);
-        view.requestFocus();
-        root.getViewTreeObserver().addOnDrawListener(()->{
-            if(stage>=0&&view.hasFocus()&&!card.hasFocus()&&card.isShown()&&card.getAlpha()>.8f
-                    &&card.getWidth()>0&&card.getHeight()>0)overlayDraws.incrementAndGet(stage);
+        video.requestFocus();
+        root.getViewTreeObserver().addOnGlobalFocusChangeListener((oldView,newView)->{
+            if(stage>=0 && oldView==video)replaced.compareAndSet(stage,0,System.nanoTime());
         });
+    }
+    private boolean visibleWithFocus(){
+        return video.hasFocus()&&!card.hasFocus()&&card.isShown()&&card.getAlpha()>.8f
+                &&card.getWidth()>0&&card.getHeight()>0;
+    }
+    private void observeCard(int segment,long started){
+        if(stage!=segment||committed.get(segment)!=0||!card.isAttachedToWindow())return;
+        if(visibleWithFocus()&&card.isHardwareAccelerated()){
+            // A root OnDraw can precede the actual card frame. Wait for submission.
+            card.getViewTreeObserver().registerFrameCommitCallback(()->{
+                long now=System.nanoTime();
+                if(stage==segment&&visibleWithFocus()&&committed.compareAndSet(segment,0,now))
+                    Log.i(TAG,"Card committed segment="+segment+" ms="+((now-started)/1000000));
+            });
+            card.invalidate();
+        }
+        // A RenderThread animation need not cause another Java onDraw. Bound retries
+        // to the current segment and never stop or slow the decoder to get a pass.
+        if(System.nanoTime()-started<1200000000L)
+            card.postOnAnimationDelayed(()->observeCard(segment,started),60);
+        else Log.w(TAG,"Unconfirmed card segment="+segment+" focus="+video.hasFocus()
+                +" alpha="+card.getAlpha()+" hardware="+card.isHardwareAccelerated());
     }
     private void preview(int segment){
         // Synthetic events in this player's own window, no permissions or system volume changes.
+        long now=System.nanoTime();
+        if(stage>=0)replaced.compareAndSet(stage,0,now);
         stage=segment;
         if(segment==0)card.volume(0,15,9,false);
         else if(segment==1)card.notice(VardenCard.INFO,"Уведомление","Проверка во время видео");
         else card.volume(0,15,9,true);
         card.reveal();
-        // A hardware animation can finish entirely on RenderThread. Request a settled draw.
-        card.postDelayed(()->{if(stage==segment)card.invalidate();},330);
+        observeCard(segment,now);
     }
     public void surfaceChanged(SurfaceHolder h,int fmt,int w,int height) {}
     public void surfaceDestroyed(SurfaceHolder h) {
@@ -103,10 +131,10 @@ public final class SwitchProbe extends Activity implements SurfaceHolder.Callbac
                 codec.configure(format,surface,null,0);
                 codec.setOnFrameRenderedListener((decoder,pts,ns)->{
                     if(pts<0||pts>=FRAMES*1000000L/30)return;
-                    int seg=(int)((pts*30+500000)/1000000)/PART;
-                    if(seg>=3)return;
-                    rendered.incrementAndGet(seg);
-                    if(stage==seg&&overlayDraws.get(seg)>0)concurrentFrames.incrementAndGet(seg);
+                    int frame=(int)((pts*30+500000)/1000000);
+                    if(frame>=FRAMES||ns<=0)return;
+                    if(renderedAt.compareAndSet(frame,0,ns))rendered.incrementAndGet(frame/PART);
+                    if(frame==FRAMES-1)lastFrame.countDown();
                 },new Handler(Looper.getMainLooper()));
                 codec.start();
                 decode(codec,data);
@@ -162,11 +190,20 @@ public final class SwitchProbe extends Activity implements SurfaceHolder.Callbac
             if((b.flags&MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0)break;
         }
         require(sentEnd&&decoded==FRAMES&&data.read()==-1,"Decoded "+decoded+" of "+FRAMES);
-        SystemClock.sleep(750);
+        lastFrame.await(2,TimeUnit.SECONDS);
         Log.i(TAG,"Surface callbacks "+rendered.get(0)+"/"+rendered.get(1)+"/"+rendered.get(2));
         for(int i=0;i<3;i++)require(counts[i]==PART&&rendered.get(i)>0,"No presentation for segment "+i);
-        Log.i(TAG,"Video callbacks after volume / notification / mute draw with player focus "+concurrentFrames);
-        for(int i=0;i<3;i++)require(concurrentFrames.get(i)>0,"No overlap with TV card for segment "+i);
+        // MediaCodec can deliver many callbacks long after presentation. Compare their
+        // original System.nanoTime timestamps to the correct card, not to today's UI.
+        int[] overlap=new int[3];
+        for(int i=0;i<FRAMES;i++){
+            int seg=i/PART;
+            long start=committed.get(seg),end=replaced.get(seg),frame=renderedAt.get(i);
+            if(start>0&&frame>start&&(end==0||frame<end))overlap[seg]++;
+        }
+        Log.i(TAG,"Presented after volume / notification / mute commit with player focus "
+                +java.util.Arrays.toString(overlap));
+        for(int i=0;i<3;i++)require(overlap[i]>0,"No overlap with TV card for segment "+i);
         Log.i(TAG,"PASS "+decoded+" ordered frames 720p -> 1080p -> 720p in one decoder");
     }
 }
