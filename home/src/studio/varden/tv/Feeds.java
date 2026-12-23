@@ -17,10 +17,16 @@ final class Feeds {
   if(active!=on){generation++;active=on;}
  }
  private boolean current(int ticket){return active&&generation==ticket&&!Thread.currentThread().isInterrupted();}
- final ExecutorService pool=Executors.newFixedThreadPool(2);
+ static Thread worker(Runnable work){
+  return new Thread(()->{
+   android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+   work.run();
+  },"VardenCatalog");
+ }
+ final ExecutorService pool=Executors.newFixedThreadPool(2,Feeds::worker);
  final Runnable changed;
- final ExecutorService prefetch=Executors.newSingleThreadExecutor();
- final Semaphore slots=new Semaphore(2);
+ final ExecutorService prefetch=Executors.newSingleThreadExecutor(Feeds::worker);
+ private final PosterRequests posters=new PosterRequests();
  static final String WEATHER="https://api.open-meteo.com/v1/forecast?latitude=53.20&longitude=50.15&current=temperature_2m,weather_code";
  Feeds(Context c,Runnable r){
   cache=c.getSharedPreferences("feeds",0);dir=new File(c.getCacheDir(),"art");dir.mkdirs();changed=r;
@@ -144,21 +150,25 @@ final class Feeds {
   }finally{raw.delete();if(out!=null)out.delete();}
  }
  private WebResourceResponse art(String path,int ticket,boolean renew){
-  boolean acquired=false;
   try{
    String address=URLDecoder.decode(path,"UTF-8");
    if(!valid(address))throw new IOException();
    File file=new File(dir,UUID.nameUUIDFromBytes(address.getBytes("UTF-8")).toString());
    if((renew||!file.isFile())&&current(ticket)){
-    slots.acquire();acquired=true;
-    if(current(ticket)&&(!file.isFile()||(renew&&System.currentTimeMillis()-file.lastModified()>86400000L))){
-     try{
-      if(storePoster(address,file,ticket)&&!prefetch.isShutdown())prefetch.execute(this::trim);
-     }catch(Exception ignored){/* A failed refresh must leave the previous cached poster usable. */}
-    }
+    FutureTask<Boolean> task=posters.request(ticket,address,()->{
+     if(!current(ticket))return false;
+     if(file.isFile()&&(!renew||System.currentTimeMillis()-file.lastModified()<=86400000L))return true;
+     if(!storePoster(address,file,ticket))return false;
+     if(!prefetch.isShutdown())prefetch.execute(this::trim);
+     return true;
+    });
+    // FutureTask runs the loader only once. Other callers wait without
+    // using another decoding slot. Each gets its own file descriptor.
+    task.run();
+    try{task.get();}catch(ExecutionException failed){/* Serve an existing cached image if possible. */}
+    catch(InterruptedException stopped){Thread.currentThread().interrupt();}
    }
    return new WebResourceResponse("image/jpeg",null,new FileInputStream(file));
   }catch(Exception e){return new WebResourceResponse("text/plain","UTF-8",null);}
-  finally{if(acquired)slots.release();}
  }
 }

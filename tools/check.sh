@@ -18,6 +18,8 @@ python3 -m py_compile studio/render.py
 mkdir "$d/host"
 javac -encoding UTF-8 -d "$d/host" ota/src/studio/varden/ota/RollbackGate.java tests/GateTest.java
 java -cp "$d/host" GateTest
+javac -encoding UTF-8 -d "$d/host" home/src/studio/varden/tv/PosterRequests.java tests/PosterRequestsTest.java
+java -cp "$d/host" studio.varden.tv.PosterRequestsTest
 mkdir "$d/gate"
 javac -encoding UTF-8 -source 8 -target 8 -proc:none -bootclasspath "$J:$B/core-lambda-stubs.jar" -d "$d/gate" ota/src/studio/varden/ota/RollbackGate.java
 for m in home Setup;do

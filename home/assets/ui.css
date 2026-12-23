@@ -13,10 +13,10 @@ header span{margin-left:1.55vw;display:flex;align-items:center}
 #time{font-weight:600;font-size:1.75vw}
 #weather,#date{font-size:1.14vw}
 svg{width:1.65vw;height:1.65vw;display:block}
-button{font:inherit;border:none;background:#ffffff1c;color:white;border-radius:4vw;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;outline:none;transition:transform .18s,background .18s}
+button{font:inherit;border:none;background:#ffffff1c;color:white;border-radius:4vw;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;outline:none;transition:transform .18s}
 #gear,aside button,#actions button{height:3.6vw;width:3.6vw}
 #gear{margin-left:1.3vw}
-#hero{position:absolute;top:23%;left:4.6%;width:51%;transition:left .28s,top .28s}
+#hero{position:absolute;top:23%;left:4.6%;width:51%;transition:transform .28s}
 #service{font-weight:900;letter-spacing:-.045em;font-size:2vw;text-shadow:0 .15vw .8vw #04061080}
 h1{font-size:4.75vw;letter-spacing:-.045em;line-height:1.04;margin:1.2vw 0 1.35vw;font-weight:700;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-shadow:0 .22vw 1.4vw #0006}
 #meta{font-size:1.37vw;color:#f1f2fd;display:flex;align-items:center}
@@ -40,7 +40,7 @@ button.focus{background-color:#fff;color:#0a0c15;transform:scale(1.045)}
 .tile.focus:after{opacity:.48}
 aside{display:none;position:absolute;top:16%;left:3.1%;padding:.45vw;border-radius:4vw;background:#111a2dc9;box-shadow:inset 0 0 0 1px #ffffff29}
 aside button{margin:.37vw 0;background:transparent}
-.library aside{display:block}.library #hero{left:11%;top:16.8%}.library header strong{visibility:hidden}.library #indicators{display:none}
+.library aside{display:block}.library header strong{visibility:hidden}.library #indicators{display:none}
 .library #veil{background:linear-gradient(90deg,#050813ed,rgba(4,7,17,.55) 41%,transparent 79%),linear-gradient(0deg,#050711 1%,#060917d9 26%,transparent 60%,transparent 82%,#04091691)}
 .library footer{bottom:5%}
 h2{font-size:1.88vw;letter-spacing:-.035em;margin:0 0 1.52vw}
@@ -98,9 +98,8 @@ h1{line-height:1.07;letter-spacing:-.038em;font-weight:700;margin:1.32vw 0 1.24v
 #indicators b.on{width:1.85vw}
 footer{bottom:9.6%}
 .tile,.card{overflow:visible}
-.tile{border-radius:1.6vw;height:9.05vw;transition:transform .19s cubic-bezier(.18,.8,.25,1),box-shadow .17s}
-/* The light profile paints the same shadow at focus change only. */
-.light .tile{transition-property:transform}
+.tile{border-radius:1.6vw;height:9.05vw;transition:transform .19s cubic-bezier(.18,.8,.25,1)}
+/* Keep the final glow, without repainting a blurred shadow on every frame. */
 .tile:before{background:linear-gradient(150deg,#ffffff30 0%,transparent 37%),linear-gradient(157deg,transparent 58%,#fff1 59%,#ffffff04 78%,#0001 79%);box-shadow:inset 0 0 0 .08vw #ffffff2a}
 .tile:after{top:108%;height:2.7vw;filter:blur(1vw);opacity:.38}
 .tile.focus{transform:translateY(-.45vw) scale(1.105);box-shadow:0 0 0 .22vw white,0 .4vw 1.7vw var(--glow,#4677ae88)}
@@ -113,7 +112,7 @@ footer{bottom:9.6%}
 #identity .tile{transform:scale(2.42)}
 #identity .tile:after{filter:none;opacity:0}
 #identity .badge{display:none}
-.library #hero{top:18%;left:11.5%}
+.library #hero{transform:translate(7.55vw,-8vh)}
 .library header strong{visibility:hidden}
 aside{top:6%;left:3%;padding:.46vw .55vw;background:#121721a9}
 aside button{margin:.86vw 0}

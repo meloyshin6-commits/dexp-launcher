@@ -36,12 +36,15 @@ let interacted=false;
 const grid={id:'grid',service:'grid',name:'Приложения'};
 const save=()=>tv.save(JSON.stringify(prefs)),pkg=s=>apps.find(a=>a.service===s);
 function note(t){$('#notice').textContent=t;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#notice').textContent='',2900)}
+function writeLabel(node,value){if(node.textContent!==value)node.textContent=value}
+let shownNetwork;
 function clock(){
  let d=new Date();if(!prefs.local)d=new Date(d.getTime()+4*3600000);
- $('#time').textContent=('0'+(prefs.local?d.getHours():d.getUTCHours())).slice(-2)+':'+('0'+(prefs.local?d.getMinutes():d.getUTCMinutes())).slice(-2);
- $('#date').textContent=d.toLocaleDateString('ru-RU',{weekday:'short',day:'numeric',month:'short',timeZone:prefs.local?undefined:'UTC'});
- $('#weather').textContent=connected&&!prefs.hideWeather&&feed.temp?'Самара  '+feed.temp:'';
- $('#network').innerHTML=connected?(sys.network==='Ethernet'?'Ethernet':icon('wifi')):'Офлайн';
+ writeLabel($('#time'),('0'+(prefs.local?d.getHours():d.getUTCHours())).slice(-2)+':'+('0'+(prefs.local?d.getMinutes():d.getUTCMinutes())).slice(-2));
+ writeLabel($('#date'),d.toLocaleDateString('ru-RU',{weekday:'short',day:'numeric',month:'short',timeZone:prefs.local?undefined:'UTC'}));
+ writeLabel($('#weather'),connected&&!prefs.hideWeather&&feed.temp?'Самара  '+feed.temp:'');
+ const network=connected?(sys.network==='Ethernet'?'Ethernet':'wifi'):'Офлайн';
+ if(network!==shownNetwork){shownNetwork=network;$('#network').innerHTML=network==='wifi'?icon('wifi'):network}
 }
 // Build indexes once per feed snapshot. The sort comparator and D-pad
 // handlers only need lookups, not a full scan for each installed app.
@@ -80,7 +83,12 @@ function statusChanged(){
  clock();
  if(modal&&modal.label==='Настройки'&&JSON.stringify(previous)!==JSON.stringify(sys))settings(modal.pos,true)
 }
-function resumeUI(){active=true;runTimers();if(modal?.panel)previewScene();if(modal&&modal.artName==='clock')drawTime(modal);sys=details();networkChanged();clock();schedule();syncFeeds();if(modal&&modal.label==='Настройки')settings(modal.pos)}
+function resumeUI(){
+ active=true;runTimers();if(modal?.panel)previewScene();if(modal?.artName==='clock')drawTime(modal);
+ sys=details();const was=connected;networkChanged();
+ if(connected===was)syncFeeds();
+ if(modal?.label==='Настройки')settings(modal.pos)
+}
 function refresh(){
  connected=tv.online();
  apps=JSON.parse(tv.list());apps.forEach(a=>a.service=brand(a));syncFeeds()
@@ -131,24 +139,28 @@ function picture(m){
   while(scene.children.length>1)scene.removeChild(scene.firstChild);
   scene.appendChild(img);setTimeout(()=>{if(seq===artSeq)while(scene.children.length>1)scene.removeChild(scene.firstChild)},420)};
   img.onerror=()=>{if(seq===artSeq){scene.innerHTML='';current='';let a=dock[idx];if(a&&a!==grid){$('#identity').innerHTML='';$('#identity').appendChild(tile(a))}}};img.src=art(m);
- },prefs.light&&rapid?140:66)
+ },rapid?(prefs.light?165:140):66)
 }
 // A D-pad move can change just the focused control. Retain the decoded
 // app image, labels and action buttons while their source is unchanged.
-let paintedApp,paintedOnline;
+const badges=new WeakMap();
+let paintedApp,paintedOnline,paintedTone;
 function title(m,a){
  if(m===lastMovie&&a===paintedApp&&paintedOnline===connected&&(m?.image||'')===current)return;
  paintedApp=a;paintedOnline=connected;
  lastMovie=m;picture(m);let b=brands[m?m.service:a.service],t=m?m.name:a.name;
- document.body.style.setProperty('--tone',b?b[2]:'#284778');
+ const tone=b?b[2]:'#284778';
+ if(tone!==paintedTone){$('#scene').style.setProperty('--tone',tone);paintedTone=tone}
  let logo=$('#identity');logo.innerHTML='';
  if(!m&&a!==grid){
-  let badge=tile(a);badge.tabIndex=-1;logo.appendChild(badge)
+  if(!badges.has(a)){const badge=tile(a);badge.tabIndex=-1;badges.set(a,badge)}
+  logo.appendChild(badges.get(a))
  }
- $('#service').textContent=m?service(m):connected?'VΛRDEN TV':'БЕЗ СЕТИ';
+ writeLabel($('#service'),m?service(m):connected?'VΛRDEN TV':'БЕЗ СЕТИ');
  $('#service').style.color=b&&b[1]!=='#fff'?b[1]:'#fff';
- $('h1').textContent=t;$('h1').style.fontSize=(t.length>38?2.65:t.length>24?3.32:t.length>16?4.02:4.95)+'vw';
- $('#meta').textContent=m?[m.year,m.genre].filter(Boolean).join('   •   '):a===grid?'Все приложения и настройки':'Открыть приложение';
+ writeLabel($('h1'),t);$('h1').style.fontSize=(t.length>38?2.65:t.length>24?3.32:t.length>16?4.02:4.95)+'vw';
+ if(m)$('#meta').textContent=[m.year,m.genre].filter(Boolean).join('   •   ');
+ else writeLabel($('#meta'),a===grid?'Все приложения и настройки':'Открыть приложение');
  if(m&&m.rating)$('#meta').insertBefore(el('em','','★ '+m.rating),$('#meta').firstChild);
  if(m&&m.age)$('#meta').appendChild(el('i','',m.age));
 }
@@ -166,6 +178,81 @@ function tile(a){
 function focus(btn,on){
  if(btn.classList.contains('focus')!==on){btn.classList.toggle('focus',on);btn.setAttribute('aria-current',on?'true':'false')}
 }
+// Keep only the four visible cards. Match their picture and label, but
+// resolve clicks against the newest program, even after a feed refresh.
+let shelfDOM,paintedDock;
+function movieCard(x){
+ const c=el('button','card'),pic=new Image(),overlay=el('div');
+ pic.decoding='async';pic.onerror=()=>{c.failed=true;pic.remove()};c.pendingPic=pic;
+ c.appendChild(pic);
+ overlay.appendChild(el('b','',service(x)));overlay.appendChild(el('span','',x.name));
+ c.appendChild(overlay);c.onclick=()=>play(c.movie);
+ if(x.progress>0){
+  const bar=el('div','track');
+  bar.style.cssText='top:auto;width:auto;height:.25vw;padding:0';
+  const pct=el('i');pct.style.width=Math.min(100,x.progress)+'%';bar.appendChild(pct);c.appendChild(bar)
+ }
+ return c
+}
+// Every key still changes selection immediately. Defer only image requests.
+// A burst may cross many titles between two frames. Load the final window.
+let shelfFrame=null;
+function requestShelfPictures(){
+ if(shelfFrame!==null||!shelfDOM.buttons.some(c=>c.pendingPic))return;
+ shelfFrame=requestAnimationFrame(()=>{
+  shelfFrame=null;
+  if(!active||!shelfDOM)return;
+  for(const c of shelfDOM.buttons){
+   if(!c.pendingPic)continue;
+   c.pendingPic.src=art(c.movie);c.pendingPic=null
+  }
+ })
+}
+function shelfButtons(f,r,start){
+ if(!shelfDOM){
+  const heading=el('h2'),line=el('div','strip');
+  shelfDOM={heading,line,buttons:[]};paintedDock=null;
+  f.textContent='';f.append(heading,line)
+ }
+ const s=shelfDOM,count=Math.min(4,r.items.length-start);
+ writeLabel(s.heading,r.name);
+ if(count===s.buttons.length&&s.buttons.every((c,i)=>c.movie===r.items[start+i]))return s.buttons;
+ const available=s.buttons.slice(),next=[];
+ for(let i=0;i<count;i++){
+  const m=r.items[start+i];
+  const found=available.findIndex(c=>{
+   const prev=c.movie;
+   return prev===m||(!c.failed&&prev.image===m.image&&prev.name===m.name&&prev.progress===m.progress&&
+     service(prev)===service(m)&&sameMovie(prev,m))
+  });
+  const button=found<0?movieCard(m):available.splice(found,1)[0];
+  button.movie=m;next.push(button)
+ }
+ // Remove the departing edge first. The three overlapping pictures never
+ // leave the document, even for a reverse scroll.
+ for(const c of available)c.remove();
+ s.line.style.justifyContent=count===4?'space-between':'flex-start';
+ for(let i=0;i<count;i++){
+  const c=next[i];c.style.marginRight=count<4?'1.5vw':'';
+  if(s.line.children[i]!==c)s.line.insertBefore(c,s.line.children[i]||null)
+ }
+ s.buttons=next;return next
+}
+function dockButtons(f){
+ if(paintedDock&&paintedDock.apps===dock)return paintedDock.buttons;
+ if(paintedDock&&paintedDock.apps.length===dock.length&&dock.every((x,i)=>{
+  const old=paintedDock.apps[i];
+  return old.id===x.id&&old.name===x.name&&old.icon===x.icon&&old.service===x.service&&old.web===x.web
+ })){paintedDock.apps=dock;return paintedDock.buttons}
+ shelfDOM=null;f.textContent='';const line=el('div','strip');
+ line.style.justifyContent=dock.length===6?'space-between':'flex-start';
+ const buttons=dock.map((x,i)=>{
+  const t=tile(x);if(dock.length<6)t.style.marginRight='1.35vw';
+  t.onclick=()=>{if(idx===i)openApp(dock[i]);else{idx=i;slide=0;render()}};
+  line.appendChild(t);return t
+ });
+ f.appendChild(line);paintedDock={buttons,apps:dock};return buttons
+}
 function render(pointer=false){
  let f=$('footer'),a=dock[idx]||grid,lib=!!view;
  document.body.classList.toggle('library',lib);
@@ -177,26 +264,15 @@ function render(pointer=false){
   while(dots.childElementCount>films.length)dots.lastChild.remove();
   while(dots.childElementCount<films.length)dots.appendChild(el('b'));
   for(let i=0;i<films.length;i++)dots.children[i].classList.toggle('on',i===slide);
-  let sign=JSON.stringify(dock.map(x=>[x.id,x.name,(x.icon||'').length]));
-  if(f.dataset.key!==sign){f.dataset.key=sign;f.innerHTML='';let line=el('div','strip');line.style.justifyContent=dock.length===6?'space-between':'flex-start';
-   dock.forEach((x,i)=>{let t=tile(x);if(dock.length<6)t.style.marginRight='1.35vw';t.onclick=()=>{if(idx===i)openApp(x);else{idx=i;slide=0;render()}};line.appendChild(t)});f.appendChild(line)}
-  Array.from(f.querySelectorAll('button')).forEach((t,i)=>focus(t,idx===i&&zone==='dock'));
+  dockButtons(f).forEach((t,i)=>focus(t,idx===i&&zone==='dock'));
   actions(zone==='hero'||zone==='save'?films[slide]:null);
  }else{
   let r=rows[row],m=r.items[col];title(m,a);actions(m);
   Array.from($('aside').children).forEach((b,i)=>focus(b,zone==='side'&&side===i));
-  let start=pointer&&zone==='row'?Number(f.dataset.start)||0:Math.max(0,Math.min(col-1,r.items.length-4)),part=r.items.slice(start,start+4);
-  f.dataset.start=start;
-  let sign='row'+row+'-'+start+r.name+JSON.stringify(part.map(x=>[x.url||x.target,x.image,x.progress]));
-  if(f.dataset.key!==sign){
-   f.dataset.key=sign;f.innerHTML='';f.appendChild(el('h2','',r.name));
-   let line=el('div','strip');line.style.justifyContent=part.length===4?'space-between':'flex-start';
-   part.forEach((x,j)=>{let c=el('button','card'),pic=new Image();pic.src=art(x);pic.onerror=()=>pic.remove();c.appendChild(pic);
-    let overlay=el('div');overlay.appendChild(el('b','',service(x)));overlay.appendChild(el('span','',x.name));c.appendChild(overlay);
-    if(part.length<4)c.style.marginRight='1.5vw';c.onclick=()=>play(x);if(x.progress>0){let bar=el('div','track');bar.style.cssText='top:auto;width:auto;height:.25vw;padding:0';let pct=el('i');pct.style.width=Math.min(100,x.progress)+'%';bar.appendChild(pct);c.appendChild(bar)}line.appendChild(c)
-   });f.appendChild(line)
-  }
-  Array.from(f.querySelectorAll('button')).forEach((t,i)=>focus(t,zone==='row'&&i+start===col))
+  const start=pointer&&zone==='row'?Math.min(Number(f.dataset.start)||0,Math.max(0,r.items.length-4)):Math.max(0,Math.min(col-1,r.items.length-4));
+  if(f.dataset.start!==String(start))f.dataset.start=start;
+  shelfButtons(f,r,start).forEach((t,i)=>focus(t,zone==='row'&&i+start===col));
+  requestShelfPictures()
  }
 }
 function play(m){if(!connected)return note("Интернет недоступен");if(m)tv.movie(m.url||m.target,m.pkg||(pkg(m.service)||{}).id||'')}
@@ -206,16 +282,15 @@ function actions(m){
  const bar=$('#actions');
  if(!m){if(actionMovie){bar.textContent='';actionMovie=null}return}
  const saved=(prefs.saved||[]).some(x=>sameMovie(x,m));
- if(m===actionMovie){
-  focus(bar.firstChild,zone==='hero');focus(bar.lastChild,zone==='save');
-  bar.lastChild.firstChild.style.fill=saved?'currentColor':'';
-  return
+ if(!actionMovie){
+  const open=el('button'),heart=el('button');
+  open.innerHTML=icon('play')+'Открыть';open.onclick=()=>play(actionMovie);
+  heart.setAttribute('aria-label','Мой список');heart.innerHTML=icon('heart');
+  heart.onclick=()=>bookmark(actionMovie);bar.append(open,heart)
  }
- bar.textContent='';actionMovie=m;
- let open=el('button');open.innerHTML=icon('play')+'Открыть';open.onclick=()=>play(m);focus(open,zone==='hero');
- let heart=el('button');heart.setAttribute('aria-label','Мой список');heart.innerHTML=icon('heart');focus(heart,zone==='save');
- if(saved)heart.firstChild.style.fill='currentColor';
- heart.onclick=()=>bookmark(m);$('#actions').append(open,heart)
+ actionMovie=m;
+ focus(bar.firstChild,zone==='hero');focus(bar.lastChild,zone==='save');
+ bar.lastChild.firstChild.style.fill=saved?'currentColor':'';
 }
 function bookmark(m){
  if(!m)return;let saved=prefs.saved||[],i=saved.findIndex(x=>sameMovie(x,m));
@@ -235,8 +310,9 @@ function runTimers(){
  if(active){timeTask=setInterval(clock,15000);netTask=setInterval(networkChanged,4000)}
 }
 function pauseUI(){
+ if(shelfFrame!==null){cancelAnimationFrame(shelfFrame);shelfFrame=null}
  active=false;clearInterval(timeTask);clearInterval(netTask);clearInterval(rotate);
- clearTimeout(dialTimer);clearTimeout(previewTask);clearTimeout(delay);artSeq++;
+ clearTimeout(dialTimer);clearTimeout(previewTask);clearTimeout(delay);artSeq++;recentPreviews.clear();
  if(modal&&(modal.learn!=null||modal.probe))closeMenu();
  if(modal?.lights){modal.lights.remove();modal.lights=null}
  const scene=$('#scene');while(scene.children.length>1)scene.removeChild(scene.firstChild);
@@ -284,9 +360,12 @@ function drawTime(m){
  }
  dialTimer=setTimeout(()=>drawTime(m),1005-ms%1000)
 }
+// Keep at most two previous local illustrations while Settings is visible.
+// This deliberately excludes network posters and releases references on pause.
+const recentPreviews=new Map();
 let previewTask;
 function closeMenu(){
- clearTimeout(previewTask);clearTimeout(dialTimer);modal=null;$('#layer').innerHTML='';
+ clearTimeout(previewTask);clearTimeout(dialTimer);recentPreviews.clear();modal=null;$('#layer').innerHTML='';
  $('#layer').classList.remove('studio')
 }
 // Shared local Blender renders. An app name or remote feed cannot select a path.
@@ -306,18 +385,24 @@ function previewScene(){
   m.showcase=el('div','showcase');m.showcase.setAttribute('aria-hidden','true');
   m.caption=el('div','caption');m.showcase.appendChild(m.caption);root.prepend(m.showcase)
  }
- m.caption.textContent=m.items[m.pos][0];
+ writeLabel(m.caption,m.items[m.pos][0]);
  if(m.artName===name){highlightRemote(m);return}
  const reveal=()=>{
-  const img=new Image();img.alt='';img.decoding='async';
-  img.onload=()=>{
+  const show=img=>{
    if(!active||modal!==m||(list[m.pos]||list[0])!==name||m.artName===name)return;
-   if(m.image)m.image.remove();
+   recentPreviews.delete(name);
+   if(m.image){
+    m.image.remove();recentPreviews.set(m.artName,m.image);
+    if(recentPreviews.size>2)recentPreviews.delete(recentPreviews.keys().next().value)
+   }
    if(m.dial){m.dial.remove();m.dial=null;clearTimeout(dialTimer)}
    m.image=img;m.artName=name;m.showcase.prepend(img);
    if(name==='clock')drawTime(m);
    m.showcase.dataset.art=name;highlightRemote(m)
   };
+  if(recentPreviews.has(name))return show(recentPreviews.get(name));
+  const img=new Image();img.alt='';img.decoding='async';
+  img.onload=()=>{img.onload=null;show(img)};
   img.src=(location.protocol==='file:'?'../../Setup/assets/':'')+'intro/'+name+'.webp'
  };
  if(m.image)previewTask=setTimeout(reveal,75);else reveal()
@@ -382,7 +467,7 @@ function settings(pos=0,fromStatus=false){
  ['Дата, время и язык',timePanel,'clock',$('#time').textContent],
  ['Система',systemPanel,'gear',sys.name],
  ['Все настройки Android',()=>tv.launch('settings'),'more']
- ],'VΛRDEN TV   ·   0.9   /   Разработка',Number.isInteger(pos)?pos:0,false,null,'settings')
+ ],'VΛRDEN TV   ·   0.10   /   Разработка',Number.isInteger(pos)?pos:0,false,null,'settings')
 }
 function av(){menu('Экран и звук',[
  ['Изображение',()=>tv.launch('screen'),'tv'],['Звуковой выход',()=>tv.launch('sound'),'audio'],

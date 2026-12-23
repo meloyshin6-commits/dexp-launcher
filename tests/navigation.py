@@ -337,6 +337,94 @@ def poster_test(browser,width):
  p.close()
  print('PASS',width,'late poster, offline icon, launch without network, reconnect and interrupted poster')
 
+def browse_test(browser,width):
+ p=browser.new_page(viewport={"width":width,"height":int(width*9/16)})
+ errors=[]
+ p.on('pageerror',lambda e: errors.append(str(e)))
+ p.route('https://art.varden.invalid/**',lambda r:r.fulfill(
+          path=ROOT/'Setup/assets/intro/grid.webp',content_type='image/webp'))
+ p.add_init_script(MOCK+"""prefsData='{"fixed":true}';items={};
+ ch=Array.from({length:48},(_,i)=>({pkg:"unit.test.0",name:"Фильм "+i,progress:i+1,
+      image:"https://test.invalid/"+i,target:"program"+i}));""")
+ p.goto((ROOT/'home/assets/index.html').as_uri())
+ # Run within a single JS task. Count only synchronous work in the shelf,
+ # independently of network latency, compositor speed or the delayed hero.
+ result=p.evaluate("""()=>{
+  library('Иви');
+  const real=window.Image,create=document.createElement,bar=$('#actions').firstChild;
+  let images=0,buttons=0,steps=0;const created=[];
+  window.Image=function(...args){images++;const pic=new real(...args);created.push(pic);return pic};
+  document.createElement=function(t,...args){if(t==='button')buttons++;return create.call(this,t,...args)};
+  try{
+   for(let i=0;i<80;i++){
+    const before=[...document.querySelectorAll('.card')];
+    const expected=i<40?i+1:79-i;
+    key(i<40?'Right':'Left');
+    const cards=[...document.querySelectorAll('.card')];
+    const overlap=before.filter(c=>cards.includes(c)).length;
+    if(overlap===3)steps++;
+    if(cards.length!==4||overlap<3||bar!==$('#actions').firstChild||
+       col!==expected||$('.card.focus span').textContent!=='Фильм '+expected||
+       $('h1').textContent!=='Фильм '+expected)throw Error('Incorrect selection at '+i);
+   }
+   window.scrolled=created;return {buttons,images,steps}
+  }finally{window.Image=real;document.createElement=create}
+ }""")
+ assert result=={'buttons':78,'images':78,'steps':78},result
+ p.locator('footer .card img[src]').nth(3).wait_for(state="attached",timeout=6000)
+ assert p.evaluate("scrolled.filter(i=>i.hasAttribute('src')).length===4&&scrolled.every(i=>i.isConnected===i.hasAttribute('src'))"),"Downloaded cards skipped between frames"
+ p.evaluate("key('Right');key('Right');pauseUI()")
+ p.wait_for_timeout(80)
+ assert p.evaluate("shelfFrame===null && !!shelfDOM.buttons[3].pendingPic")
+ p.evaluate("resumeUI()")
+ p.locator('footer .card img[src]').nth(3).wait_for(state="attached",timeout=6000)
+ p.evaluate("key('Left');key('Left')")
+ assert p.evaluate("""()=>{
+  key('Right');key('Right');
+  const old=$('.card.focus'),play=$('#actions').firstChild;
+  calls=[];old.click();ch[2].genre='Новое';syncFeeds();
+  if($('.card.focus')!==old||!$('#meta').textContent.includes('Новое'))return false;
+  ch[2].name='Обновлено';ch[2].progress=87;ch[2].target='replacement';syncFeeds();
+  $('.card.focus').click();play.click();$('#actions').lastChild.click();
+  return calls.join()==='program2,replacement,replacement'&&
+     prefs.saved[0].target==='replacement'&&$('.card.focus span').textContent==='Обновлено'&&
+     $('.card.focus .track i').style.width==='87%'&&play===$('#actions').firstChild
+ }"""),"Old content or stale play/bookmark action after updating a channel"
+ assert p.evaluate("""()=>{
+  goHome();net=false;networkChanged();
+  const badge=$('#identity').firstChild;
+  key('Right');key('Left');
+  if(!badge||badge!==$('#identity').firstChild)return false;
+  const observer=new MutationObserver(()=>{});
+  observer.observe(document.body,{subtree:true,childList:true});
+  clock();clock();const changes=observer.takeRecords();observer.disconnect();
+  return !changes.length
+ }"""),"Returning to the dock or refreshing an unchanged clock recreated nodes"
+ p.evaluate("settings()")
+ def art(name):
+  p.locator(f'.showcase[data-art="{name}"] img').wait_for(state="attached",timeout=6000)
+  assert p.evaluate("recentPreviews.size<=2 && modal.image.naturalWidth===864")
+ art('wifi')
+ p.evaluate("window.original=modal.image;key('Down')")
+ art('remote')
+ p.evaluate("key('Up')")
+ art('wifi')
+ assert p.evaluate("original===modal.image"),"Wi-Fi illustration reallocated"
+ p.evaluate("key('Down')")
+ art('remote')
+ p.evaluate("key('Down')")
+ art('display')
+ p.evaluate("key('Down')")
+ art('account')
+ assert p.evaluate("recentPreviews.size===2&&!recentPreviews.has('wifi')")
+ p.evaluate("pauseUI()")
+ assert p.evaluate("recentPreviews.size===0")
+ p.evaluate("resumeUI();key('Escape')")
+ assert p.evaluate("recentPreviews.size===0&&!modal")
+ assert not errors,errors
+ p.close()
+ print('PASS',width,'80 arrows, 78 new cards, 4 final image sources, live actions, stable clock, bounded Settings image cache')
+
 with sync_playwright() as pw:
  b=pw.chromium.launch(executable_path=os.getenv('CHROME','/usr/bin/chromium'),args=['--disable-gpu'])
  for w in [1280,1920]:
@@ -347,4 +435,5 @@ with sync_playwright() as pw:
   catalog_test(b,w)
   focus_test(b,w)
   poster_test(b,w)
+  browse_test(b,w)
  b.close()

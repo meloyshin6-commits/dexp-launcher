@@ -162,7 +162,7 @@ public class Home extends Activity {
  }
  private void scan(){
   final int gen=++scanId;
-  new Thread(()->{
+  Feeds.worker(()->{
    systemState=readSystem();timer.post(systemSync);
    PackageManager pm=getPackageManager();JSONArray rows=new JSONArray();
    Map<String,Intent> next=new HashMap<>();
