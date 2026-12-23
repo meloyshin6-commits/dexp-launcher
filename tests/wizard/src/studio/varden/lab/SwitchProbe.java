@@ -31,6 +31,8 @@ public final class SwitchProbe extends Activity implements SurfaceHolder.Callbac
     private SurfaceView video;
     private VardenCard card;
     private int stage=-1;
+    private long opened;
+    private boolean starting;
     private final AtomicLongArray committed=new AtomicLongArray(3);
     private final AtomicLongArray replaced=new AtomicLongArray(3);
     private final AtomicLongArray renderedAt=new AtomicLongArray(FRAMES);
@@ -38,6 +40,7 @@ public final class SwitchProbe extends Activity implements SurfaceHolder.Callbac
     private final AtomicIntegerArray rendered=new AtomicIntegerArray(3);
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        opened=System.nanoTime();
         video=new SurfaceView(this);
         video.getHolder().addCallback(this);
         FrameLayout root=new FrameLayout(this);
@@ -68,8 +71,8 @@ public final class SwitchProbe extends Activity implements SurfaceHolder.Callbac
             });
             card.invalidate();
         }
-        // A RenderThread animation need not cause another Java onDraw. Bound retries
-        // to the current segment and never stop or slow the decoder to get a pass.
+        // A RenderThread animation need not cause another Java onDraw. Never stop or
+        // slow the decoder to get a pass.
         if(System.nanoTime()-started<1200000000L)
             card.postOnAnimationDelayed(()->observeCard(segment,started),60);
         else Log.w(TAG,"Unconfirmed card segment="+segment+" focus="+video.hasFocus()
@@ -91,7 +94,47 @@ public final class SwitchProbe extends Activity implements SurfaceHolder.Callbac
         if(worker!=null)worker.interrupt();
     }
     public void surfaceCreated(SurfaceHolder h) {
-        if(worker!=null)return;
+        if(worker!=null||starting)return;
+        starting=true;
+        // surfaceCreated happens inside the first layout and may precede the window's
+        // first frame by seconds. Measure that phase separately from in-player overlays.
+        video.post(()->{
+            if(!video.isAttachedToWindow())return;
+            video.getViewTreeObserver().registerFrameCommitCallback(()->{
+                if(!video.isAttachedToWindow())return;
+                long first=System.nanoTime();
+                Log.i(TAG,"Activity window committed ms="+((first-opened)/1000000));
+                card.notice(VardenCard.INFO,"VΛRDEN","Проверка воспроизведения");
+                card.reveal();
+                observeStartup(h,first);
+            });
+            video.getRootView().invalidate();
+        });
+        video.postDelayed(()->{
+            if(worker==null&&!isFinishing())Log.e(TAG,"FAIL No focused startup card in 10 s");
+        },10000);
+    }
+    private void observeStartup(SurfaceHolder h,long first){
+        if(worker!=null||!video.isAttachedToWindow()||System.nanoTime()-opened>10000000000L)return;
+        if(!visibleWithFocus()||!video.hasWindowFocus()){
+            card.postOnAnimationDelayed(()->observeStartup(h,first),30);
+            return;
+        }
+        card.getViewTreeObserver().registerFrameCommitCallback(()->{
+            if(!video.isAttachedToWindow()||worker!=null)return;
+            if(!visibleWithFocus()||!video.hasWindowFocus()){
+                observeStartup(h,first);
+                return;
+            }
+            Log.i(TAG,"First card committed before playback ms="+((System.nanoTime()-first)/1000000));
+            card.hideNow();
+            video.getViewTreeObserver().registerFrameCommitCallback(()->startDecoder(h));
+            video.getRootView().invalidate();
+        });
+        card.invalidate();
+    }
+    private void startDecoder(SurfaceHolder h){
+        if(worker!=null||!video.isAttachedToWindow()||!h.getSurface().isValid())return;
         worker=new Thread(()->{
             try {
                 play(h.getSurface());
@@ -194,7 +237,7 @@ public final class SwitchProbe extends Activity implements SurfaceHolder.Callbac
         Log.i(TAG,"Surface callbacks "+rendered.get(0)+"/"+rendered.get(1)+"/"+rendered.get(2));
         for(int i=0;i<3;i++)require(counts[i]==PART&&rendered.get(i)>0,"No presentation for segment "+i);
         // MediaCodec can deliver many callbacks long after presentation. Compare their
-        // original System.nanoTime timestamps to the correct card, not to today's UI.
+        // original System.nanoTime timestamps to the card active at presentation.
         int[] overlap=new int[3];
         for(int i=0;i<FRAMES;i++){
             int seg=i/PART;

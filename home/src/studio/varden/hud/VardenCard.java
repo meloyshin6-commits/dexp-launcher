@@ -28,8 +28,9 @@ public final class VardenCard extends View {
     private final ValueAnimator slide=new ValueAnimator();
     private int kind=-1, percent=-1;
     private float fraction;
-    private String title="",bodyText="";
-    private Shader disc,halo;
+    private String title="",bodyText="",percentage="";
+    private int accent=-1;
+    private Bitmap plate;
 
     public VardenCard(Context c) {
         super(c);
@@ -50,19 +51,46 @@ public final class VardenCard extends View {
     protected void onMeasure(int w,int h) {
         setMeasuredDimension(resolveSize(Math.round(432*scale),w),resolveSize(Math.round(96*scale),h));
     }
+    @Override protected void onSizeChanged(int w,int h,int oldW,int oldH) {
+        super.onSizeChanged(w,h,oldW,oldH);
+        preparePlate();
+    }
+    // One background per visible view, rasterized at the panel's actual pixel size.
+    // Volume, mute and ordinary notices all use the same material.
+    private void preparePlate() {
+        int w=getWidth(), h=getHeight();
+        if(w<=0||h<=0||kind<0)return;
+        int tone=kind==DONE||kind==WARNING?kind:INFO;
+        if(plate!=null&&accent==tone&&w==plate.getWidth()&&h==plate.getHeight())return;
+        int light=tone==DONE?0xff58ead5:tone==WARNING?0xffffc38b:0xff7ddaff;
+        int dark=tone==DONE?0xff076d89:tone==WARNING?0xffac536b:0xff4458cc;
+        Shader disc=new LinearGradient(29,20,61,73,light,dark,CLAMP);
+        Shader halo=new RadialGradient(44,40,81,(light&0xffffff)|0x48000000,0x00223b72,CLAMP);
+        Bitmap layer=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+        layer.setDensity(Bitmap.DENSITY_NONE);
+        Canvas c=new Canvas(layer);
+        c.scale(w/432f,h/96f);
+        paint(0x37000011,null,0);c.drawRoundRect(3,8,429,93,30,30,p);
+        paint(Color.WHITE,base,0);c.drawRoundRect(body,27,27,p);
+        paint(Color.WHITE,halo,0);c.drawRoundRect(body,27,27,p);
+        paint(Color.WHITE,rim,1.3f);c.drawRoundRect(body,27,27,p);
+        paint(Color.WHITE,disc,0);c.drawCircle(45,46,25,p);
+        paint(0x80e8ffff,null,1);c.drawCircle(45,46,25,p);
+        layer.prepareToDraw();
+        plate=layer;
+        accent=tone;
+    }
     private void update(int icon,String heading,String message,int value) {
+        if(kind==icon&&percent==value&&title.equals(heading)&&bodyText.equals(message)
+                &&getVisibility()==VISIBLE&&!animateOut&&plate!=null)return;
         slide.cancel();
-        if(icon!=kind){
-            int light=icon==DONE?0xff58ead5:icon==WARNING?0xffffc38b:0xff7ddaff;
-            int dark=icon==DONE?0xff076d89:icon==WARNING?0xffac536b:0xff4458cc;
-            disc=new LinearGradient(29,20,61,73,light,dark,CLAMP);
-            halo=new RadialGradient(44,40,81,(light&0xffffff)|0x48000000,0x00223b72,CLAMP);
-        }
         if(percent>=0&&value>=0&&isShown()&&getAlpha()>.1f&&percent!=value) {
             slide.setFloatValues(fraction,value/100f);slide.start();
         } else fraction=value/100f;
         kind=icon;percent=value;title=heading;bodyText=message;
-        setContentDescription(heading+"  "+(value<0?message:value+"%"));
+        percentage=value<0?"":value+"%";
+        preparePlate();
+        setContentDescription(heading+"  "+(value<0?message:percentage));
         invalidate();
     }
     public void notice(int icon,String heading,String message) {
@@ -84,13 +112,10 @@ public final class VardenCard extends View {
         c.drawText(TextUtils.ellipsize(s,label,width,TextUtils.TruncateAt.END).toString(),x,y,label);
     }
     protected void onDraw(Canvas c) {
+        if(plate==null)preparePlate();
+        if(plate==null)return;
+        c.drawBitmap(plate,0,0,null);
         c.scale(getWidth()/432f,getHeight()/96f);
-        paint(0x37000011,null,0);c.drawRoundRect(3,8,429,93,30,30,p);
-        paint(Color.WHITE,base,0);c.drawRoundRect(body,27,27,p);
-        paint(Color.WHITE,halo,0);c.drawRoundRect(body,27,27,p);
-        paint(Color.WHITE,rim,1.3f);c.drawRoundRect(body,27,27,p);
-        paint(Color.WHITE,disc,0);c.drawCircle(45,46,25,p);
-        paint(0x80e8ffff,null,1);c.drawCircle(45,46,25,p);
         paint(Color.WHITE,null,2.7f);
         if(kind==DONE){line(c,34,46,42,54);line(c,42,54,56,39);}
         else if(kind==INFO||kind==WARNING) {
@@ -106,8 +131,8 @@ public final class VardenCard extends View {
             if(!bodyText.isEmpty())text(c,bodyText,86,66,16,319,false);
         } else {
             text(c,title,86,41,20,264,true);
-            String s=percent+"%";label.setTypeface(medium);label.setTextSize(20);
-            text(c,s,401-label.measureText(s),41,20,72,true);
+            label.setTypeface(medium);label.setTextSize(20);
+            text(c,percentage,401-label.measureText(percentage),41,20,72,true);
             paint(0x445d87c3,null,7);line(c,90,62,397,62);
             float x=90+307*fraction;
             if(fraction>0){paint(Color.WHITE,level,7);line(c,90,62,x,62);}
@@ -130,5 +155,5 @@ public final class VardenCard extends View {
     public void hideNow(){
         slide.cancel();animate().cancel();animateOut=false;setVisibility(GONE);
     }
-    protected void onDetachedFromWindow(){hideNow();super.onDetachedFromWindow();}
+    protected void onDetachedFromWindow(){hideNow();plate=null;super.onDetachedFromWindow();}
 }
