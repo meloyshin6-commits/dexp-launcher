@@ -15,8 +15,8 @@ import java.io.InputStream;
 
 /** Independent of network and TV services. No live 3D renderer, no network fetch. */
 final class Illustration extends ImageView {
- private static final String[] NAMES={"remote","globe","wifi","account","clock","display","done"};
- private static final String[] DESCRIPTIONS={"Пульт","Глобус","Wi-Fi","Профиль","Часы","Телевизор","Готово"};
+ private static final String[] NAMES={"remote","globe","wifi","account","clock","display","done","gear"};
+ private static final String[] DESCRIPTIONS={"Пульт","Глобус","Wi-Fi","Профиль","Часы","Телевизор","Готово","Настройка"};
  private final HandlerThread thread=new HandlerThread("VardenArt",android.os.Process.THREAD_PRIORITY_BACKGROUND);
  private final Handler ui=new Handler(Looper.getMainLooper());
  private final Handler decode;

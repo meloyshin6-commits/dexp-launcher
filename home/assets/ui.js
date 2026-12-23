@@ -86,6 +86,7 @@ function refresh(){
  apps=JSON.parse(tv.list());apps.forEach(a=>a.service=brand(a));syncFeeds()
 }
 function syncFeeds(){
+ document.body.classList.toggle('light',!!prefs.light);
  let prev=dock[idx]&&dock[idx].id;
  let selected=rows[row]&&rows[row].items[col],shelf=rows[row]&&rows[row].name;
  feed=JSON.parse(tv.feeds());channel=JSON.parse(tv.channelList());
@@ -132,7 +133,12 @@ function picture(m){
   img.onerror=()=>{if(seq===artSeq){scene.innerHTML='';current='';let a=dock[idx];if(a&&a!==grid){$('#identity').innerHTML='';$('#identity').appendChild(tile(a))}}};img.src=art(m);
  },prefs.light&&rapid?140:66)
 }
+// A D-pad move can change just the focused control. Retain the decoded
+// app image, labels and action buttons while their source is unchanged.
+let paintedApp,paintedOnline;
 function title(m,a){
+ if(m===lastMovie&&a===paintedApp&&paintedOnline===connected&&(m?.image||'')===current)return;
+ paintedApp=a;paintedOnline=connected;
  lastMovie=m;picture(m);let b=brands[m?m.service:a.service],t=m?m.name:a.name;
  document.body.style.setProperty('--tone',b?b[2]:'#284778');
  let logo=$('#identity');logo.innerHTML='';
@@ -162,17 +168,20 @@ function focus(btn,on){
 }
 function render(pointer=false){
  let f=$('footer'),a=dock[idx]||grid,lib=!!view;
- document.body.className=lib?'library':'';
- focus($('#gear'),zone==='gear');focus($('#find'),zone==='find');$('#actions').innerHTML='';
+ document.body.classList.toggle('library',lib);
+ focus($('#gear'),zone==='gear');focus($('#find'),zone==='find');
  if(!lib){
   let films=listFor(a).slice(0,6);if(slide>=films.length)slide=0;
   title(films[slide],a);
-  let dots=$('#indicators');dots.innerHTML='';films.forEach((x,j)=>dots.appendChild(el('b',j===slide?'on':'')));
+  let dots=$('#indicators');
+  while(dots.childElementCount>films.length)dots.lastChild.remove();
+  while(dots.childElementCount<films.length)dots.appendChild(el('b'));
+  for(let i=0;i<films.length;i++)dots.children[i].classList.toggle('on',i===slide);
   let sign=JSON.stringify(dock.map(x=>[x.id,x.name,(x.icon||'').length]));
   if(f.dataset.key!==sign){f.dataset.key=sign;f.innerHTML='';let line=el('div','strip');line.style.justifyContent=dock.length===6?'space-between':'flex-start';
    dock.forEach((x,i)=>{let t=tile(x);if(dock.length<6)t.style.marginRight='1.35vw';t.onclick=()=>{if(idx===i)openApp(x);else{idx=i;slide=0;render()}};line.appendChild(t)});f.appendChild(line)}
   Array.from(f.querySelectorAll('button')).forEach((t,i)=>focus(t,idx===i&&zone==='dock'));
-  if(zone==='hero'||zone==='save')actions(films[slide]);
+  actions(zone==='hero'||zone==='save'?films[slide]:null);
  }else{
   let r=rows[row],m=r.items[col];title(m,a);actions(m);
   Array.from($('aside').children).forEach((b,i)=>focus(b,zone==='side'&&side===i));
@@ -192,11 +201,20 @@ function render(pointer=false){
 }
 function play(m){if(!connected)return note("Интернет недоступен");if(m)tv.movie(m.url||m.target,m.pkg||(pkg(m.service)||{}).id||'')}
 function sameMovie(a,b){return a.url? a.url===b.url : !!a.target&&a.target===b.target&&a.pkg===b.pkg}
+let actionMovie=null;
 function actions(m){
- if(!m)return;
+ const bar=$('#actions');
+ if(!m){if(actionMovie){bar.textContent='';actionMovie=null}return}
+ const saved=(prefs.saved||[]).some(x=>sameMovie(x,m));
+ if(m===actionMovie){
+  focus(bar.firstChild,zone==='hero');focus(bar.lastChild,zone==='save');
+  bar.lastChild.firstChild.style.fill=saved?'currentColor':'';
+  return
+ }
+ bar.textContent='';actionMovie=m;
  let open=el('button');open.innerHTML=icon('play')+'Открыть';open.onclick=()=>play(m);focus(open,zone==='hero');
  let heart=el('button');heart.setAttribute('aria-label','Мой список');heart.innerHTML=icon('heart');focus(heart,zone==='save');
- if((prefs.saved||[]).some(x=>sameMovie(x,m)))heart.firstChild.style.fill='currentColor';
+ if(saved)heart.firstChild.style.fill='currentColor';
  heart.onclick=()=>bookmark(m);$('#actions').append(open,heart)
 }
 function bookmark(m){
@@ -476,6 +494,7 @@ function key(k){
   if(k==='Menu'&&wide){let a=items[pos][0];closeMenu();return a.id==='settings'?settings():options(a)}
   let n=wide?6:1,step=({Left:-1,Right:1,Up:-n,Down:n})[k]||0;
   let next=Math.max(0,Math.min(items.length-1,pos+step));
+  if(pos===next)return;
   if(wide&&Math.floor(next/18)!==Math.floor(pos/18))return menu(label,items,hint,next,wide,modal.back);
   const buttons=$('section').querySelectorAll('button');focus(buttons[pos%18],false);focus(buttons[next%18],true);modal.pos=next;previewScene();return
  }

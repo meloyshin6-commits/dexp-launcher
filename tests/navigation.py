@@ -188,7 +188,9 @@ def remote_test(browser,width):
  lights([[395,289]])
  p.evaluate("remoteSignal(1,2,138,75)")
  lights([[409,670]])
- check("modal.testSlot===3&&calls.length===4")
+ check("modal.testSlot===3&&calls.length===4&&$('.drawer p').textContent.includes('USB. Код 138, скан-код 75')")
+ p.evaluate("key('Left')")
+ check("$('.drawer p').textContent===probeHelp&&modal.testSlot===null")
  p.evaluate("key('Escape');key('Up');key('Enter');key('Enter');key('Down');key('Enter')")
  check("!JSON.parse(prefsData).keys.wink")
  p.evaluate('key("Enter");pauseUI();remoteSignal(1,2,138,75)')
@@ -231,6 +233,39 @@ def catalog_test(browser,width):
  p.close()
  print('PASS',width,'100 apps and 100 channel entries, ordering, resume, uninstall and offline')
 
+def focus_test(browser,width):
+ p=browser.new_page(viewport={"width":width,"height":int(width*9/16)},reduced_motion="reduce")
+ errors=[]
+ p.on('pageerror',lambda e: errors.append(str(e)))
+ p.route('https://art.varden.invalid/**',lambda r:r.abort())
+ p.add_init_script(MOCK+"net=false;entries=[{id:'one.example',name:'Приложение'}];")
+ p.goto((ROOT/'home/assets/index.html').as_uri())
+ assert p.evaluate("""()=>{
+  const changes=new MutationObserver(()=>{});
+  changes.observe(document.body,{subtree:true,childList:true});
+  const oldLogo=$('#identity').firstChild;
+  for(let i=0;i<50;i++){key('Up');key('Down')}
+  let edits=changes.takeRecords();changes.disconnect();
+  return oldLogo&&$('#identity').firstChild===oldLogo&&!edits.length&&zone==='dock'
+ }"""), "Full logo rebuild during focus changes"
+ assert p.evaluate("""()=>{
+  entries=[{name:'Иви',id:'local.ivi'}];net=true;refresh();key('Up');
+  const bar=$('#actions'),star=bar.lastChild;
+  key('Right');key('Enter');
+  const saved=star&&star===bar.lastChild&&!!star.firstChild.style.fill&&prefs.saved.length===1;
+  key('Enter');
+  if(!saved||star!==bar.lastChild||star.firstChild.style.fill||prefs.saved.length)return false;
+  key('Left');key('Enter');key('Down');
+  if(bar.childElementCount!==0||calls.at(-1)!==items.ivi[0].url)return false;
+  items.ivi[0].name='Новинка';syncFeeds();
+  if($('h1').textContent!=='Новинка')return false;
+  net=false;networkChanged();
+  return $('h1').textContent==='Иви'&&$('#identity').childElementCount===1
+ }"""), "Stale action, favorite, or metadata after feed replacement"
+ assert not errors,errors
+ p.close()
+ print('PASS',width,'100 focus changes with stable logo, bookmark add/remove and metadata refresh')
+
 with sync_playwright() as pw:
  b=pw.chromium.launch(executable_path=os.getenv('CHROME','/usr/bin/chromium'),args=['--disable-gpu'])
  for w in [1280,1920]:
@@ -239,4 +274,5 @@ with sync_playwright() as pw:
   studio_test(b,w)
   remote_test(b,w)
   catalog_test(b,w)
+  focus_test(b,w)
  b.close()

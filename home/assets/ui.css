@@ -99,6 +99,8 @@ h1{line-height:1.07;letter-spacing:-.038em;font-weight:700;margin:1.32vw 0 1.24v
 footer{bottom:9.6%}
 .tile,.card{overflow:visible}
 .tile{border-radius:1.6vw;height:9.05vw;transition:transform .19s cubic-bezier(.18,.8,.25,1),box-shadow .17s}
+/* The light profile paints the same shadow at focus change only. */
+.light .tile{transition-property:transform}
 .tile:before{background:linear-gradient(150deg,#ffffff30 0%,transparent 37%),linear-gradient(157deg,transparent 58%,#fff1 59%,#ffffff04 78%,#0001 79%);box-shadow:inset 0 0 0 .08vw #ffffff2a}
 .tile:after{top:108%;height:2.7vw;filter:blur(1vw);opacity:.38}
 .tile.focus{transform:translateY(-.45vw) scale(1.105);box-shadow:0 0 0 .22vw white,0 .4vw 1.7vw var(--glow,#4677ae88)}

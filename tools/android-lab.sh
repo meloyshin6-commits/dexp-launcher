@@ -176,13 +176,17 @@ flags 0
 timeout 40 adb shell input keyevent 23
 sleep 3
 flags 0
-shot 07a-retry "На главный экран" "Готово"
+shot 07a-retry "Повторить попытку" "Настройка"
+grep -Fq 'Ваши настройки сохранены' "$d/window"
+if grep -Fq 'Всё готово' "$d/window";then echo "Stale success message";exit 1;fi
+# Kill the wizard process. The saved choices and retry screen must be recoverable.
+timeout 40 adb shell am force-stop studio.varden.setup
 timeout 40 adb install --no-incremental "$d/home-aligned.apk"
 # Configure the home role once on this stock AVD with a competing launcher.
 timeout 40 adb shell cmd package set-home-activity --user 0 studio.varden.tv/.Home
 check_home
 timeout 40 adb shell am start -W -n studio.varden.setup/.FirstRun
-shot 07b-ready "На главный экран" "Готово"
+shot 07b-ready "Повторить попытку" "Настройка"
 flags 0
 timeout 40 adb shell input keyevent 23
 sleep 5
@@ -195,9 +199,13 @@ mem(){
  timeout 40 adb shell dumpsys meminfo -s studio.varden.tv | grep -E 'TOTAL PSS|TOTAL RSS|TOTAL:' || true
 }
 mem home
-timeout 40 adb shell input keyevent 19
-sleep 1
-timeout 40 adb shell input keyevent 23
+focus_settings(){
+ timeout 40 adb shell input keyevent 19
+ shot "$2" "studio.varden.tv"
+ python3 tests/gear_focus.py "lab-shots/$1.png" "lab-shots/$2.png"
+ timeout 40 adb shell input keyevent 23
+}
+focus_settings 08-home 08a-focus
 shot 09-settings "Сеть и интернет"
 
 if cmp -s lab-shots/08-home.png lab-shots/09-settings.png; then
@@ -274,12 +282,24 @@ test "$(value getprop persist.sys.timezone)" = Europe/Samara
 test "$(value settings get global auto_time_zone)" = 0
 sleep 5
 shot 14-cold "studio.varden.tv"
-timeout 40 adb shell input keyevent 19 23
+focus_settings 14-cold 14a-focus
 shot 15-settings "Сеть и интернет"
-timeout 40 adb shell input keyevent 20 23
+timeout 40 adb shell input keyevent 20
+sleep 0.6
+timeout 40 adb shell input keyevent 23
 shot 16-remote "Пульты и Bluetooth"
-timeout 40 adb shell input keyevent 20 20 23
+timeout 40 adb shell input keyevent 20 20
+sleep 0.6
+timeout 40 adb shell input keyevent 23
 shot 17-saved "Назначено"
-echo "PASS Cold boot, zone, home, shortcut persistence"
+timeout 40 adb shell input keyevent 4
+sleep 1
+timeout 40 adb shell input keyevent 20
+sleep 0.6
+timeout 40 adb shell input keyevent 23
+shot 18-probe "Проверка пульта"
+timeout 40 adb shell input keyevent KEYCODE_F5
+shot 19-signal "Wink. Код 135"
+echo "PASS Cold boot, zone, home, shortcut persistence and F5 recognition"
 # Do not hide a decoder failure behind passing launcher checks.
 test "$avc_ok" = 1

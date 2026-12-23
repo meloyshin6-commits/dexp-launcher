@@ -103,7 +103,12 @@ public class Home extends Activity {
     public boolean onRenderProcessGone(WebView w,RenderProcessGoneDetail detail){if(w==web)recovery();return true;}
    });
    web.addJavascriptInterface(new Bridge(),"TV");
-   setContentView(web); web.loadUrl("https://tv.varden.invalid/index.html");
+   // Cold launch can start in touch mode. Establish the key target before
+   // the first D-pad event so Android need not use that event to acquire it.
+   web.setFocusableInTouchMode(true);
+   setContentView(web);
+   web.requestFocus();
+   web.loadUrl("https://tv.varden.invalid/index.html");
   }catch(Throwable t){web=null; recovery();}
  }
  void recovery(){
