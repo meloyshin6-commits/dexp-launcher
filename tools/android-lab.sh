@@ -46,10 +46,16 @@ done
 unset CI_SIGN
 timeout 240 adb wait-for-device
 timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2;done'
-# Wait for the locale change and the framework restart on a clean AVD.
-sleep 12
+# -change-locale launches a second framework after the first boot. The
+# initial boot_completed alone is too early for stable input commands.
+for round in $(seq 1 80);do
+ if grep -Fq 'Restarting framework.' "$d/emu.log"; then break; fi
+ sleep 2
+done
+sleep 10
 timeout 240 adb wait-for-device
-timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2;done'
+timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1 && adb shell service check input | grep -q "input: found" && adb shell pm path android | grep -q "package:"; do sleep 2;done'
+sleep 7
 adb shell input keyevent 82
 adb shell settings put global auto_time_zone 0
 adb shell cmd alarm set-timezone Europe/Samara || true
@@ -91,7 +97,7 @@ adb shell svc data enable
 for attempt in $(seq 1 12); do
  sleep 3
  adb shell input keyevent 4
- sleep 0.6
+ sleep 1
  adb shell input keyevent 23
  shot 03b-online "Интернет" "Wi-Fi"
  if grep -Fq 'Войти в Google позже' "$d/window";then break;fi
