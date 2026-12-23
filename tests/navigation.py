@@ -64,7 +64,42 @@ def test(browser,width):
  assert not errors,errors
  p.close()
  print('PASS',width,'x',int(width*9/16),'and 650 mixed remote inputs')
+def settings_test(browser,width):
+ p=browser.new_page(viewport={"width":width,"height":int(width*9/16)})
+ p.add_init_script(MOCK+"window.Date=class extends Date { constructor(...args){ super(...(args.length?args:[1750000000000])) } };")
+ p.goto((ROOT/'home/assets/index.html').as_uri())
+ p.evaluate("""()=>{
+  entries.push({name:'Play Маркет',id:'com.android.vending'},{name:'RuStore',id:'ru.vk.store'});
+  net=false;refresh();calls.length=0;idx=0;render();
+ }""")
+ def snap():
+  p.wait_for_timeout(520)
+  return p.screenshot()
+ first=snap()
+ p.evaluate("()=>{display(1);key('Enter');closeMenu();}")
+ assert p.evaluate("JSON.parse(prefsData).light===true")
+ assert first==snap(),"Light mode changed offline home pixels"
+ # Confirm the hand-off from each visible menu entry to the native bridge.
+ routes={'settings':{0:'wifi',1:'bt',4:'apps-panel',8:'settings'},
+         'av':{0:'screen',1:'sound',2:'access'},
+         'stores':{0:'google',1:'com.android.vending',2:'ru.vk.store',3:'accounts'},
+         'display':{5:'home'},'timePanel':{0:'clock',1:'locale'},
+         'systemPanel':{0:'about',1:'storage',3:'settings'},
+         'updatePanel':{0:'updates',1:'storage'}}
+ for panel,buttons in routes.items():
+  for index,expected in buttons.items():
+   result=p.evaluate("()=>{calls.length=0;"+panel+"();for(let i=0;i<"+str(index)+";i++)key('Down');key('Enter');return calls}")
+   assert result==[expected], (panel,index,expected,result)
+ p.evaluate("""()=>{
+  entries=entries.filter(a=>a.id!=='ru.vk.store');refresh();calls.length=0;
+  stores();key('Down');key('Down');key('Enter')
+ }""")
+ assert p.evaluate("calls.length===0&&document.querySelector('#notice').textContent.includes('RuStore')")
+ p.close()
+ print('PASS',width,'offline pixel parity and',sum(len(v) for v in routes.values()),'settings bridge routes')
 with sync_playwright() as pw:
  b=pw.chromium.launch(executable_path=os.getenv('CHROME','/usr/bin/chromium'),args=['--disable-gpu'])
- for w in [1280,1920]:test(b,w)
+ for w in [1280,1920]:
+  test(b,w)
+  settings_test(b,w)
  b.close()

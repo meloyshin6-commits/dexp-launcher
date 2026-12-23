@@ -96,16 +96,19 @@ function rebuild(){
  row=Math.max(0,Math.min(row,rows.length-1));col=Math.min(col,rows.length?rows[row].items.length-1:0);
 }
 function art(m){return 'https://art.varden.invalid/'+encodeURIComponent(m.image)}
+let lastSelection=-Infinity;
 function picture(m){
  let url=m&&m.image||'';if(current===url&&url)return;current=url;
  let seq=++artSeq;clearTimeout(delay);let scene=$('#scene');
+ // Focus and labels move immediately. Skip intermediate downloads while a direction is held.
+ let now=performance.now(),rapid=now-lastSelection<175;lastSelection=now;
  if(!url){scene.innerHTML='';return}
  delay=setTimeout(()=>{
   let img=new Image();img.onload=()=>{if(seq!==artSeq)return;if(img.naturalHeight>img.naturalWidth)img.className='portrait';
   while(scene.children.length>1)scene.removeChild(scene.firstChild);
   scene.appendChild(img);setTimeout(()=>{if(seq===artSeq)while(scene.children.length>1)scene.removeChild(scene.firstChild)},420)};
   img.onerror=()=>{if(seq===artSeq){scene.innerHTML='';current='';let a=dock[idx];if(a&&a!==grid){$('#identity').innerHTML='';$('#identity').appendChild(tile(a))}}};img.src=art(m);
- },prefs.light?15:66)
+ },prefs.light&&rapid?140:66)
 }
 function title(m,a){
  lastMovie=m;picture(m);let b=brands[m?m.service:a.service],t=m?m.name:a.name;
@@ -137,7 +140,7 @@ function focus(btn,on){
 }
 function render(){
  let f=$('footer'),a=dock[idx]||grid,lib=!!view;
- document.body.className=(lib?'library ':'')+(prefs.light?'slow':'');
+ document.body.className=lib?'library':'';
  focus($('#gear'),zone==='gear');focus($('#find'),zone==='find');$('#actions').innerHTML='';
  if(!lib){
   let films=listFor(a).slice(0,6);if(slide>=films.length)slide=0;
@@ -274,7 +277,7 @@ function display(pos=0){
  ['Обновить подборки',()=>{if(connected)tv.reload();note(connected?'Обновляем каталоги':'Нет подключения к интернету')},'sync'],
  ['Вернуть порядок приложений',()=>{prefs.pins=[];save();syncFeeds();idx=0;goHome()},'grid'],
  ['Выбор главного экрана',()=>tv.launch('home'),'home']
- ],'Облегчённый режим отключает анимации и отражения.',pos,false,()=>settings(5))
+ ],'При быстрой прокрутке загружаем меньше промежуточных афиш. Качество картинки сохраняется.',pos,false,()=>settings(5))
 }
 const layout=['АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ-.,','ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'];
 let query='',lang=0;
