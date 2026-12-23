@@ -63,7 +63,9 @@ for m in home Setup tests/wizard;do
  if [ "$m" = tests/wizard ];then args+=(-A "$d/streams");fi
  "$B/aapt2" link -I "$J" --manifest "$m/AndroidManifest.xml" "${args[@]}" -o "$d/$m.apk"
  mkdir "$d/$m"
- javac -encoding UTF-8 -source 8 -target 8 -proc:none -bootclasspath "$J:$B/core-lambda-stubs.jar" -d "$d/$m" $(find "$m/src" -name '*.java')
+ extra=()
+ if [ "$m" = tests/wizard ];then extra+=(home/src/studio/varden/hud/VardenCard.java);fi
+ javac -encoding UTF-8 -source 8 -target 8 -proc:none -bootclasspath "$J:$B/core-lambda-stubs.jar" -d "$d/$m" $(find "$m/src" -name '*.java') "${extra[@]}"
  "$B/d8" --min-api 26 --lib "$J" --output "$d" $(find "$d/$m" -name '*.class')
  (cd "$d"; zip -q "$m.apk" classes.dex; rm classes.dex)
  "$B/zipalign" -f 4 "$d/$m.apk" "$d/$m-aligned.apk"
