@@ -58,7 +58,7 @@ function statusChanged(){
  clock();
  if(modal&&modal.label==='Настройки'&&JSON.stringify(previous)!==JSON.stringify(sys))settings(modal.pos,true)
 }
-function resumeUI(){active=true;if(modal&&modal.artName==='clock')drawTime(modal);sys=details();networkChanged();clock();schedule();syncFeeds();if(modal&&modal.label==='Настройки')settings(modal.pos)}
+function resumeUI(){active=true;runTimers();if(modal?.panel)previewScene();if(modal&&modal.artName==='clock')drawTime(modal);sys=details();networkChanged();clock();schedule();syncFeeds();if(modal&&modal.label==='Настройки')settings(modal.pos)}
 function refresh(){
  connected=tv.online();
  apps=JSON.parse(tv.list());apps.forEach(a=>a.service=brand(a));syncFeeds()
@@ -104,7 +104,7 @@ function picture(m){
  let now=performance.now(),rapid=now-lastSelection<175;lastSelection=now;
  if(!url){scene.innerHTML='';return}
  delay=setTimeout(()=>{
-  let img=new Image();img.onload=()=>{if(seq!==artSeq)return;if(img.naturalHeight>img.naturalWidth)img.className='portrait';
+  let img=new Image();img.onload=()=>{if(!active||seq!==artSeq)return;if(img.naturalHeight>img.naturalWidth)img.className='portrait';
   while(scene.children.length>1)scene.removeChild(scene.firstChild);
   scene.appendChild(img);setTimeout(()=>{if(seq===artSeq)while(scene.children.length>1)scene.removeChild(scene.firstChild)},420)};
   img.onerror=()=>{if(seq===artSeq){scene.innerHTML='';current='';let a=dock[idx];if(a&&a!==grid){$('#identity').innerHTML='';$('#identity').appendChild(tile(a))}}};img.src=art(m);
@@ -138,7 +138,7 @@ function tile(a){
 function focus(btn,on){
  if(btn.classList.contains('focus')!==on){btn.classList.toggle('focus',on);btn.setAttribute('aria-current',on?'true':'false')}
 }
-function render(){
+function render(pointer=false){
  let f=$('footer'),a=dock[idx]||grid,lib=!!view;
  document.body.className=lib?'library':'';
  focus($('#gear'),zone==='gear');focus($('#find'),zone==='find');$('#actions').innerHTML='';
@@ -154,7 +154,8 @@ function render(){
  }else{
   let r=rows[row],m=r.items[col];title(m,a);actions(m);
   Array.from($('aside').children).forEach((b,i)=>focus(b,zone==='side'&&side===i));
-  let start=Math.max(0,Math.min(col-1,r.items.length-4)),part=r.items.slice(start,start+4);
+  let start=pointer&&zone==='row'?Number(f.dataset.start)||0:Math.max(0,Math.min(col-1,r.items.length-4)),part=r.items.slice(start,start+4);
+  f.dataset.start=start;
   let sign='row'+row+'-'+start+r.name+JSON.stringify(part.map(x=>[x.url||x.target,x.image,x.progress]));
   if(f.dataset.key!==sign){
    f.dataset.key=sign;f.innerHTML='';f.appendChild(el('h2','',r.name));
@@ -188,7 +189,20 @@ function library(name){
 }
 function goHome(){closeMenu();zone='dock';view=0;slide=0;render();schedule()}
 function schedule(){clearInterval(rotate);if(!prefs.fixed&&active)rotate=setInterval(()=>{if(zone==='dock'&&!modal&&listFor(dock[idx]).length>1){slide++;render()}},10500)}
-function pauseUI(){clearTimeout(dialTimer);active=false;clearInterval(rotate)}
+let timeTask,netTask;
+function runTimers(){
+ clearInterval(timeTask);clearInterval(netTask);
+ if(active){timeTask=setInterval(clock,15000);netTask=setInterval(networkChanged,4000)}
+}
+function pauseUI(){
+ active=false;clearInterval(timeTask);clearInterval(netTask);clearInterval(rotate);
+ clearTimeout(dialTimer);clearTimeout(previewTask);clearTimeout(delay);artSeq++;
+ if(modal&&(modal.learn!=null||modal.probe))closeMenu();
+ if(modal?.lights){modal.lights.remove();modal.lights=null}
+ const scene=$('#scene');while(scene.children.length>1)scene.removeChild(scene.firstChild);
+ // The current poster is still displayed when the user returns. Retry an interrupted request.
+ if(!scene.lastChild||!scene.lastChild.complete||scene.lastChild.src!==art({image:current}))current=''
+}
 // Orthographic projection of the Blender dial in its tilted face plane.
 // Time comes from the same clock as the header. Only tick on an open dial.
 let dialTimer;
@@ -237,6 +251,7 @@ function closeMenu(){
 }
 // Shared local Blender renders. An app name or remote feed cannot select a path.
 const panels={
+ pair:['remote'],shortcuts:['remote'],learn:['remote'],probe:['remote'],
  settings:['wifi','remote','display','account','grid','display','clock','gear','gear'],
  av:['display'],stores:['account'],system:['gear'],updates:['gear'],
  time:['clock','globe','clock','globe'],home:['display','display','grid','grid','grid','display']
@@ -252,16 +267,16 @@ function previewScene(){
   m.caption=el('div','caption');m.showcase.appendChild(m.caption);root.prepend(m.showcase)
  }
  m.caption.textContent=m.items[m.pos][0];
- if(m.artName===name)return;
+ if(m.artName===name){highlightRemote(m);return}
  const reveal=()=>{
   const img=new Image();img.alt='';img.decoding='async';
   img.onload=()=>{
-   if(modal!==m||(list[m.pos]||list[0])!==name||m.artName===name)return;
+   if(!active||modal!==m||(list[m.pos]||list[0])!==name||m.artName===name)return;
    if(m.image)m.image.remove();
    if(m.dial){m.dial.remove();m.dial=null;clearTimeout(dialTimer)}
    m.image=img;m.artName=name;m.showcase.prepend(img);
    if(name==='clock')drawTime(m);
-   m.showcase.dataset.art=name
+   m.showcase.dataset.art=name;highlightRemote(m)
   };
   img.src=(location.protocol==='file:'?'../../Setup/assets/':'')+'intro/'+name+'.webp'
  };
@@ -305,7 +320,7 @@ function settings(pos=0,fromStatus=false){
  sys=details();
  menu('Настройки',[
  ['Сеть и интернет',()=>tv.launch('wifi'),'wifi',connected?(sys.network||'В сети'):'Офлайн'],
- ['Пульты и Bluetooth',()=>tv.launch('bt'),'bt'],
+ ['Пульты и Bluetooth',()=>remotes(),'bt'],
  ['Экран и звук',av,'tv',sys.mode],
  ['Аккаунты и магазины',stores,'store'],
  ['Приложения',()=>tv.launch('apps-panel'),'grid'],
@@ -313,7 +328,7 @@ function settings(pos=0,fromStatus=false){
  ['Дата, время и язык',timePanel,'clock',$('#time').textContent],
  ['Система',systemPanel,'gear',sys.name],
  ['Все настройки Android',()=>tv.launch('settings'),'more']
- ],'VΛRDEN TV   ·   0.6   /   Разработка',Number.isInteger(pos)?pos:0,false,null,'settings')
+ ],'VΛRDEN TV   ·   0.7   /   Разработка',Number.isInteger(pos)?pos:0,false,null,'settings')
 }
 function av(){menu('Экран и звук',[
  ['Изображение',()=>tv.launch('screen'),'tv'],['Звуковой выход',()=>tv.launch('sound'),'audio'],
@@ -406,7 +421,17 @@ $('#gear').setAttribute('aria-label','Настройки');
 $('#find').setAttribute('aria-label','Поиск');
 $('#gear').innerHTML=icon('gear');$('#gear').onclick=()=>settings();$('#find').innerHTML=icon('find');$('#find').onclick=search;
 function key(k){
+ if(!active)return;
  interacted=true;
+ if(remoteAction(k))return;
+ if(k==='PageUp'||k==='PageDown'){
+  const up=k==='PageUp';
+  if(modal?.wide){
+   const m=modal,pos=Math.min(m.items.length-1,Math.max(0,m.pos+(up?-18:18)));
+   return menu(m.label,m.items,m.hint,pos,true,m.back)
+  }
+  k=modal||view?(up?'Up':'Down'):(up?'Left':'Right')
+ }
  if(modal&&modal.search)return searchKey(k);
  if(modal){
   let {label,items,hint,pos,wide}=modal;
@@ -455,5 +480,11 @@ function key(k){
  }
  render()
 }
-document.onkeydown=e=>{e.preventDefault();key(e.key.replace('Arrow','').replace('ContextMenu','Menu'))};
-setInterval(clock,15000);setInterval(networkChanged,4000);refresh();
+document.onkeydown=e=>{
+ let k=e.key.replace('Arrow','').replace('ContextMenu','Menu');
+ if(k==='BrowserBack'||k==='Backspace')k='Escape';
+ if(['Up','Down','Left','Right','Enter','Escape','Menu','PageUp','PageDown'].includes(k)){
+  e.preventDefault();key(k)
+ }
+};
+runTimers();refresh();

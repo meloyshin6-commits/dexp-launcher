@@ -28,7 +28,7 @@ public class Home extends Activity {
   public void onReceive(Context c,Intent i){iconCache.evictAll();timer.removeCallbacks(rescan);timer.postDelayed(rescan,500);}
  };
  private boolean watchingPackages;
- final Runnable poll=new Runnable(){public void run(){feeds.update(false);timer.postDelayed(this,900000);}};
+ final Runnable poll=new Runnable(){public void run(){if(!foreground||backup)return;feeds.update(false);timer.postDelayed(this,900000);}};
  WebView web;
  volatile String catalog="[]";
  volatile Map<String,Intent> apps=Collections.emptyMap();
@@ -83,7 +83,7 @@ public class Home extends Activity {
        return new WebResourceResponse("image/webp",null,getAssets().open("intro/"+r.getUrl().getLastPathSegment()));
       }catch(java.io.IOException ignored){return new WebResourceResponse("text/plain","UTF-8",null);}
      }
-     if(u.matches("https://tv[.]varden[.]invalid/(index[.]html|ui[.]css|ui[.]js)")){
+     if(u.matches("https://tv[.]varden[.]invalid/(index[.]html|ui[.]css|ui[.]js|controls[.]js)")){
       try{
        String path=r.getUrl().getLastPathSegment();
        String type=path.endsWith(".html")?"text/html":path.endsWith(".css")?"text/css":"application/javascript";
@@ -97,7 +97,7 @@ public class Home extends Activity {
      w.evaluateJavascript("typeof refresh === 'function' && !!document.querySelector('footer button')",value->{
       if(w!=web||backup||isDestroyed())return;
       if(!"true".equals(value)){recovery();return;}
-      ready=true;watch();js("refresh()");
+      ready=true;watch();js(foreground?"refresh()":"pauseUI()");
      });
     }
     public boolean onRenderProcessGone(WebView w,RenderProcessGoneDetail detail){if(w==web)recovery();return true;}
@@ -108,13 +108,13 @@ public class Home extends Activity {
  }
  void recovery(){
   if(backup||isDestroyed())return;
-  backup=true;stopWatch();timer.removeCallbacks(poll);ready=false;
+  backup=true;feeds.setActive(false);stopWatch();timer.removeCallbacks(poll);ready=false;
   setContentView(new BackupGrid(this));
   if(web!=null){web.destroy();web=null;}
  }
  void js(String s){if(web!=null&&ready)web.evaluateJavascript(s,null);}
  public void onWindowFocusChanged(boolean f){super.onWindowFocusChanged(f);if(f)getWindow().getDecorView().setSystemUiVisibility(5894);}
- public void onResume(){super.onResume();foreground=true;watch();if(web==null)return;web.onResume();js("resumeUI()");timer.removeCallbacks(poll);poll.run();scan();
+ public void onResume(){super.onResume();foreground=true;watch();if(web==null)return;feeds.setActive(true);web.onResume();js("resumeUI()");timer.removeCallbacks(poll);poll.run();scan();
  }
  private void scan(){
   final int gen=++scanId;
@@ -158,8 +158,10 @@ public class Home extends Activity {
    readChannels(next,gen);
   }).start();
  }
- protected void onPause(){foreground=false;stopWatch();timer.removeCallbacks(poll);js("pauseUI()");if(web!=null)web.onPause();super.onPause();}
- protected void onDestroy(){foreground=false;scanId++;if(watchingPackages)unregisterReceiver(packages);timer.removeCallbacksAndMessages(null);stopWatch();ready=false;feeds.pool.shutdownNow();feeds.prefetch.shutdownNow();if(web!=null)web.destroy();super.onDestroy();}
+ protected void onPause(){foreground=false;scanId++;feeds.setActive(false);stopWatch();
+  held=false;timer.removeCallbacks(poll);timer.removeCallbacks(refreshed);timer.removeCallbacks(rescan);
+  js("pauseUI()");if(web!=null)web.onPause();super.onPause();}
+ protected void onDestroy(){foreground=false;scanId++;feeds.setActive(false);if(watchingPackages)unregisterReceiver(packages);timer.removeCallbacksAndMessages(null);stopWatch();ready=false;feeds.pool.shutdownNow();feeds.prefetch.shutdownNow();if(web!=null)web.destroy();super.onDestroy();}
  void readChannels(Map<String,Intent> installed,int gen){
   JSONArray result=new JSONArray();Map<String,Intent> targets=new HashMap<>();
   for(String table:new String[]{"watch_next_program","preview_program"}){
@@ -223,6 +225,16 @@ public class Home extends Activity {
    else if(id.equals("settings"))startActivity(new Intent(Settings.ACTION_SETTINGS));
    else if(id.equals("wifi"))systemPage(Settings.ACTION_WIFI_SETTINGS);
    else if(id.equals("bt"))systemPage(Settings.ACTION_BLUETOOTH_SETTINGS);
+   else if(id.equals("pair")){
+    Intent request=new Intent("com.google.android.intent.action.CONNECT_INPUT");
+    try{
+     for(ResolveInfo ri:getPackageManager().queryIntentActivities(request,PackageManager.MATCH_SYSTEM_ONLY|PackageManager.MATCH_DEFAULT_ONLY)){
+      if(!ri.activityInfo.exported)continue;
+      startActivity(request.setClassName(ri.activityInfo.packageName,ri.activityInfo.name));return;
+     }
+    }catch(RuntimeException ignored){}
+    systemPage(Settings.ACTION_BLUETOOTH_SETTINGS);
+   }
    else if(id.equals("clock"))systemPage(Settings.ACTION_DATE_SETTINGS);
    else if(id.equals("screen"))systemPage(Settings.ACTION_DISPLAY_SETTINGS);
    else if(id.equals("sound"))systemPage(Settings.ACTION_SOUND_SETTINGS);
@@ -286,19 +298,50 @@ public class Home extends Activity {
   @JavascriptInterface public void launch(String id){runOnUiThread(()->open(id));}
  }
  protected void onNewIntent(Intent i){super.onNewIntent(i);js("goHome()");}
+ // Only non-text hardware shortcuts can be learned. Leave power, Home, audio,
+ // media sessions, microphone, system pairing and mouse mode to the platform.
+ static boolean shortcut(KeyEvent e){
+  int k=e.getKeyCode();
+  if((k>=KeyEvent.KEYCODE_F1&&k<=KeyEvent.KEYCODE_F12)||
+     (k>=KeyEvent.KEYCODE_PROG_RED&&k<=KeyEvent.KEYCODE_PROG_BLUE)||
+     (k>=KeyEvent.KEYCODE_VIDEO_APP_1&&k<=KeyEvent.KEYCODE_VIDEO_APP_8)||
+     (k>=KeyEvent.KEYCODE_FEATURED_APP_1&&k<=KeyEvent.KEYCODE_FEATURED_APP_4)||
+     (k>=KeyEvent.KEYCODE_DEMO_APP_1&&k<=KeyEvent.KEYCODE_DEMO_APP_4))return true;
+  InputDevice d=e.getDevice();
+  return k==KeyEvent.KEYCODE_UNKNOWN&&e.getScanCode()>0&&d!=null&&
+    d.getKeyboardType()!=InputDevice.KEYBOARD_TYPE_ALPHABETIC&&!d.isVirtual();
+ }
+ private boolean shortcutEvent(KeyEvent e){
+  InputDevice d=e.getDevice();
+  int v=d==null?0:d.getVendorId(),p=d==null?0:d.getProductId();
+  if(e.getAction()==KeyEvent.ACTION_DOWN&&e.getRepeatCount()==0)
+   js("remoteSignal("+v+","+p+","+e.getKeyCode()+","+e.getScanCode()+")");
+  return true;
+ }
  public boolean dispatchKeyEvent(KeyEvent e){
-  if(web!=null&&ready){
+  if(foreground&&web!=null&&ready){
+   if(shortcut(e))return shortcutEvent(e);
    String k=null;
    switch(e.getKeyCode()){
-    case 19:k="Up";break;case 20:k="Down";break;case 21:k="Left";break;case 22:k="Right";break;
-    case 23:case 66:case 160:k="Enter";break;case 4:k="Escape";break;case 82:k="Menu";break;
+    case KeyEvent.KEYCODE_DPAD_UP:k="Up";break;
+    case KeyEvent.KEYCODE_DPAD_DOWN:k="Down";break;
+    case KeyEvent.KEYCODE_DPAD_LEFT:k="Left";break;
+    case KeyEvent.KEYCODE_DPAD_RIGHT:k="Right";break;
+    case KeyEvent.KEYCODE_DPAD_CENTER:case KeyEvent.KEYCODE_ENTER:case KeyEvent.KEYCODE_NUMPAD_ENTER:k="Enter";break;
+    case KeyEvent.KEYCODE_BACK:case KeyEvent.KEYCODE_ESCAPE:k="Escape";break;
+    case KeyEvent.KEYCODE_MENU:k="Menu";break;
+    case KeyEvent.KEYCODE_SETTINGS:k="Settings";break;
+    case KeyEvent.KEYCODE_BOOKMARK:k="Bookmarks";break;
+    case KeyEvent.KEYCODE_SEARCH:k="Search";break;
+    case KeyEvent.KEYCODE_CHANNEL_UP:case KeyEvent.KEYCODE_PAGE_UP:k="PageUp";break;
+    case KeyEvent.KEYCODE_CHANNEL_DOWN:case KeyEvent.KEYCODE_PAGE_DOWN:k="PageDown";break;
    }
    if(k!=null){
     if(k.equals("Enter")){
-     if(e.getAction()==0&&e.getRepeatCount()==0)held=false;
-     if(e.getAction()==0&&e.getRepeatCount()==1){held=true;js("key('Menu')");}
-     if(e.getAction()==1&&!held&&!e.isCanceled())js(e.getEventTime()-e.getDownTime()>=600?"key('Menu')":"key('Enter')");
-    }else if(e.getAction()==0&&(e.getRepeatCount()==0||k.length()<=4))js("key('"+k+"')");
+     if(e.getAction()==KeyEvent.ACTION_DOWN&&e.getRepeatCount()==0)held=false;
+     if(e.getAction()==KeyEvent.ACTION_DOWN&&e.getRepeatCount()==1){held=true;js("key('Menu')");}
+     if(e.getAction()==KeyEvent.ACTION_UP&&!held&&!e.isCanceled())js(e.getEventTime()-e.getDownTime()>=600?"key('Menu')":"key('Enter')");
+    }else if(e.getAction()==KeyEvent.ACTION_DOWN&&(e.getRepeatCount()==0||k.length()<=5))js("key('"+k+"')");
     return true;
    }
   }return super.dispatchKeyEvent(e);

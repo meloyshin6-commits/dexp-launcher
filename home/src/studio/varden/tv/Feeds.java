@@ -11,7 +11,13 @@ import org.json.*;
 final class Feeds {
  final SharedPreferences cache;
  final File dir;
- final ExecutorService pool=Executors.newFixedThreadPool(3);
+ private volatile int generation;
+ private volatile boolean active;
+ synchronized void setActive(boolean on){
+  if(active!=on){generation++;active=on;}
+ }
+ private boolean current(int ticket){return active&&generation==ticket&&!Thread.currentThread().isInterrupted();}
+ final ExecutorService pool=Executors.newFixedThreadPool(2);
  final Runnable changed;
  final ExecutorService prefetch=Executors.newSingleThreadExecutor();
  final Semaphore slots=new Semaphore(2);
@@ -23,16 +29,20 @@ final class Feeds {
   cache.edit().putBoolean("showWeather",enabled).apply();
   if(enabled)update(false);
  }
- static byte[] download(String address,int limit)throws Exception{
+ private void download(String address,int limit,int ticket,OutputStream out)throws Exception{
+  if(!current(ticket))throw new InterruptedIOException();
   HttpURLConnection c=(HttpURLConnection)new URL(address).openConnection();
   c.setConnectTimeout(8500);c.setReadTimeout(15000);c.setInstanceFollowRedirects(false);
   c.setRequestProperty("Accept-Language","ru-RU,ru;q=0.9");
   try{
    if(c.getResponseCode()!=200)throw new IOException();
-   try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
-    byte[] b=new byte[16384];int n;
-    while((n=in.read(b))!=-1){if(out.size()+n>limit)throw new IOException();out.write(b,0,n);}
-    return out.toByteArray();
+   try(InputStream in=c.getInputStream()){
+    byte[] b=new byte[16384];int n,total=0;
+    while((n=in.read(b))!=-1){
+     if(!current(ticket))throw new InterruptedIOException();
+     if((total+=n)>limit)throw new IOException();
+     out.write(b,0,n);
+    }
    }
   }finally{c.disconnect();}
  }
@@ -47,7 +57,8 @@ final class Feeds {
  long last;
  final boolean[] running=new boolean[4];
  synchronized void update(boolean force){
-  long now=System.currentTimeMillis();if(pool.isShutdown()||(force&&now>=last&&now-last<5000))return;
+  final int ticket=generation;
+  long now=System.currentTimeMillis();if(!current(ticket)||pool.isShutdown()||(force&&now>=last&&now-last<5000))return;
   if(force)last=now;
   for(int k=0;k<4;k++){
    final int i=k;
@@ -57,27 +68,36 @@ final class Feeds {
    running[i]=true;
    pool.execute(()->{
     try{
-     String html=new String(download(i==3?WEATHER:Catalog.urls[i],4800000),"UTF-8");
+     if(!current(ticket))return;
+     ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+     download(i==3?WEATHER:Catalog.urls[i],i==3?256000:4800000,ticket,bytes);
+     if(!current(ticket))return;
+     String html=bytes.toString("UTF-8");
      String value=i==3?Math.round(new JSONObject(html).getJSONObject("current").getDouble("temperature_2m"))+"°":new Catalog().parse(i,html).toString();
+     if(!current(ticket))return;
      cache.edit().putString(i==3?"temp":Catalog.sources[i],value).putLong("stamp"+i,System.currentTimeMillis()).apply();
      changed.run();
      if(i!=3&&!prefetch.isShutdown())prefetch.execute(()->{
       try{
        JSONArray entries=new JSONArray(value);
-       for(int j=0;j<Math.min(3,entries.length())&&!Thread.currentThread().isInterrupted();j++){
+       for(int j=0;j<Math.min(3,entries.length())&&current(ticket);j++){
         String src=entries.getJSONObject(j).getString("image");
         if(!valid(src))continue;
         File existing=new File(dir,UUID.nameUUIDFromBytes(src.getBytes("UTF-8")).toString());
-        if(existing.exists()&&System.currentTimeMillis()-existing.lastModified()>86400000L)existing.delete();
-        WebResourceResponse response=art(URLEncoder.encode(src,"UTF-8"));
+        if(existing.exists()&&System.currentTimeMillis()-existing.lastModified()<=86400000L)continue;
+        WebResourceResponse response=art(URLEncoder.encode(src,"UTF-8"),ticket,true);
         if(response.getData()!=null)response.getData().close();
        }
       }catch(Exception ignored){}
      });
-    }catch(Exception ignored){}finally{synchronized(Feeds.this){running[i]=false;}}
+    }catch(Exception ignored){}finally{synchronized(Feeds.this){
+     running[i]=false;
+     // A fast round trip through another app may have interrupted this refresh.
+     if(active&&ticket!=generation)update(false);
+    }}
    });
   }
-  pool.execute(this::trim);
+  pool.execute(()->{if(current(ticket))trim();});
  }
  synchronized void trim(){
    File[] files=dir.listFiles();if(files==null)return;
@@ -96,26 +116,45 @@ final class Feeds {
      h.endsWith(".vkusercdn.ru")||h.endsWith(".vk.com")||h.endsWith(".start.ru"));
   }catch(Exception e){return false;}
  }
- WebResourceResponse art(String path){
+ WebResourceResponse art(String path){return art(path,generation,false);}
+ private boolean storePoster(String address,File file,int ticket)throws Exception{
+  // Stream to disk, then sample the JPEG. Avoid keeping both a 7 MB buffer
+  // and a second copy of the encoded photo next to the decoded bitmap.
+  File raw=File.createTempFile("source",".tmp",dir),out=null;
+  try{
+   try(FileOutputStream stream=new FileOutputStream(raw)){download(address,7000000,ticket,stream);}
+   if(!current(ticket))return false;
+   BitmapFactory.Options opt=new BitmapFactory.Options();opt.inJustDecodeBounds=true;
+   BitmapFactory.decodeFile(raw.getPath(),opt);
+   if(opt.outWidth<1||opt.outHeight<1||opt.outWidth>8500||opt.outHeight>8500)return false;
+   opt.inJustDecodeBounds=false;opt.inSampleSize=1;
+   while(opt.outWidth/opt.inSampleSize>1920||opt.outHeight/opt.inSampleSize>1200)opt.inSampleSize*=2;
+   if(!current(ticket))return false;
+   Bitmap bm=BitmapFactory.decodeFile(raw.getPath(),opt);if(bm==null)return false;
+   try{
+    if(!current(ticket))return false;
+    // Keep an original JPEG only after confirming that it decodes.
+    if(opt.inSampleSize==1&&"image/jpeg".equals(opt.outMimeType))return raw.renameTo(file);
+    out=File.createTempFile("img",".tmp",dir);
+    try(FileOutputStream stream=new FileOutputStream(out)){
+     if(!bm.compress(Bitmap.CompressFormat.JPEG,89,stream))return false;
+    }
+    return current(ticket)&&out.renameTo(file);
+   }finally{bm.recycle();}
+  }finally{raw.delete();if(out!=null)out.delete();}
+ }
+ private WebResourceResponse art(String path,int ticket,boolean renew){
   boolean acquired=false;
   try{
    String address=URLDecoder.decode(path,"UTF-8");
    if(!valid(address))throw new IOException();
-   String key=UUID.nameUUIDFromBytes(address.getBytes("UTF-8")).toString();
-   File file=new File(dir,key);
-   if(!file.isFile()){
+   File file=new File(dir,UUID.nameUUIDFromBytes(address.getBytes("UTF-8")).toString());
+   if((renew||!file.isFile())&&current(ticket)){
     slots.acquire();acquired=true;
-    if(!file.isFile()){
-     byte[] bytes=download(address,7000000);
-     BitmapFactory.Options opt=new BitmapFactory.Options();opt.inJustDecodeBounds=true;
-     BitmapFactory.decodeByteArray(bytes,0,bytes.length,opt);
-     if(opt.outWidth<1||opt.outHeight<1||opt.outWidth>8500||opt.outHeight>8500)throw new IOException();
-     opt.inJustDecodeBounds=false;opt.inSampleSize=1;
-     while(opt.outWidth/opt.inSampleSize>1920||opt.outHeight/opt.inSampleSize>1200)opt.inSampleSize*=2;
-     Bitmap bm=BitmapFactory.decodeByteArray(bytes,0,bytes.length,opt);if(bm==null)throw new IOException();
-     File tmp=File.createTempFile("img",".tmp",dir);
-     try(FileOutputStream out=new FileOutputStream(tmp)){if(!bm.compress(Bitmap.CompressFormat.JPEG,89,out))throw new IOException();}finally{bm.recycle();}
-     if(!tmp.renameTo(file))tmp.delete();else if(!prefetch.isShutdown())prefetch.execute(this::trim);
+    if(current(ticket)&&(!file.isFile()||(renew&&System.currentTimeMillis()-file.lastModified()>86400000L))){
+     try{
+      if(storePoster(address,file,ticket)&&!prefetch.isShutdown())prefetch.execute(this::trim);
+     }catch(Exception ignored){/* A failed refresh must leave the previous cached poster usable. */}
     }
    }
    return new WebResourceResponse("image/jpeg",null,new FileInputStream(file));

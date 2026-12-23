@@ -59,10 +59,22 @@ public final class FirstRun extends Activity {
  };
  private final Runnable pair=()->{
   if(active&&step==0&&!getPreferences(0).getBoolean("pairPrompt",false)){
-   getPreferences(0).edit().putBoolean("pairPrompt",true).apply();
-   open(Settings.ACTION_BLUETOOTH_SETTINGS);
+   pairRemote();
   }
  };
+ private void pairRemote(){
+  handler.removeCallbacks(pair);
+  getPreferences(0).edit().putBoolean("pairPrompt",true).apply();
+  Intent request=new Intent("com.google.android.intent.action.CONNECT_INPUT");
+  try{
+   for(android.content.pm.ResolveInfo ri:getPackageManager().queryIntentActivities(request,
+         PackageManager.MATCH_SYSTEM_ONLY|PackageManager.MATCH_DEFAULT_ONLY)){
+    if(!ri.activityInfo.exported)continue;
+    startActivity(request.setClassName(ri.activityInfo.packageName,ri.activityInfo.name));return;
+   }
+  }catch(RuntimeException ignored){}
+  open(Settings.ACTION_BLUETOOTH_SETTINGS);
+ }
  protected void onCreate(Bundle state){
   super.onCreate(state);
   int width=getResources().getDisplayMetrics().widthPixels;
@@ -81,10 +93,34 @@ public final class FirstRun extends Activity {
  }
  protected void onDestroy(){handler.removeCallbacks(refreshTime);handler.removeCallbacks(pair);art.dispose();super.onDestroy();}
  protected void onResume(){super.onResume();active=true;show();}
- protected void onPause(){active=false;handler.removeCallbacks(refreshTime);handler.removeCallbacks(pair);super.onPause();}
+ protected void onPause(){downKeys=0;chord=false;active=false;handler.removeCallbacks(refreshTime);handler.removeCallbacks(pair);super.onPause();}
+ private int downKeys;
+ private boolean chord;
+ // Pairing originates on the handset. If IR also reports the chord, do not
+ // let either key dismiss the wizard or activate a focused button.
  public boolean dispatchKeyEvent(KeyEvent event){
+  int k=event.getKeyCode();
+  int bit=k==KeyEvent.KEYCODE_BACK?1:(k==KeyEvent.KEYCODE_DPAD_CENTER||k==KeyEvent.KEYCODE_ENTER?2:0);
+  if(step==0&&bit!=0){
+   if(event.getAction()==KeyEvent.ACTION_DOWN){
+    if(downKeys==0){handler.removeCallbacks(pair);chord=false;}
+    downKeys|=bit;if(downKeys==3)chord=true;
+   }else if(event.getAction()==KeyEvent.ACTION_UP&&(downKeys&bit)!=0){
+    downKeys&=~bit;
+    if(event.isCanceled()){chord=false;downKeys=0;return true;}
+    if(chord){if(downKeys==0){chord=false;pairRemote();}}
+    else if(event.getEventTime()-event.getDownTime()>800){handler.postDelayed(pair,800);}
+    else if(bit==1)onBackPressed();
+    else if(getCurrentFocus() instanceof Button)getCurrentFocus().performClick();
+   }
+   return true;
+  }
   if(event.getAction()==KeyEvent.ACTION_DOWN)handler.removeCallbacks(pair);
   return super.dispatchKeyEvent(event);
+ }
+ @Override public boolean dispatchTouchEvent(MotionEvent event){
+  if(event.getActionMasked()==MotionEvent.ACTION_DOWN)handler.removeCallbacks(pair);
+  return super.dispatchTouchEvent(event);
  }
  public void onBackPressed(){if(step==4&&(skipAccount||!online()))move(2);else if(step>0)move(step-1);else open(Settings.ACTION_SETTINGS);}
  private void move(int n){step=n;getPreferences(0).edit().putInt("step",n).apply();show();}
@@ -128,9 +164,10 @@ public final class FirstRun extends Activity {
   switch(step){
    case 0:
     boolean prompt=!getPreferences(0).getBoolean("pairPrompt",false);
-    heading("Подключите пульт",prompt?"Если пульт уже работает, нажмите ОК. Иначе через 12 секунд откроется Bluetooth.":"Проверьте стрелки и ОК. Для сопряжения можно использовать USB-клавиатуру.");
+    heading("Подключите пульт","Поднесите пульт к приставке на расстояние до 30 см. Зажмите ОК и Назад вместе. Когда индикатор замигает, отпустите обе кнопки.");
     button("Пульт работает",()->move(1));
-    button("Подключить по Bluetooth",()->open(Settings.ACTION_BLUETOOTH_SETTINGS));
+    button("Подключить по Bluetooth",this::pairRemote);
+    text(prompt?"Без нажатий через 12 секунд откроется Bluetooth.":"Если нужно, выберите пульт в настройках Bluetooth.",1.24f,0xffa8badb);
     if(prompt)handler.postDelayed(pair,12000);break;
    case 1:
     heading("Язык и регион","Сейчас выбран "+java.util.Locale.getDefault().getDisplayName());

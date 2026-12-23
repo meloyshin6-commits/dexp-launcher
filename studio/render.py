@@ -134,51 +134,109 @@ glass=mat('Fused quartz','bbeaff',.06,.105,.42,.9)
 violet=mat('Blue crystal','7491ff',.06,.13,.43,.69)
 aqua=mat('Azure crystal','46e1ff',.17,.145,.42,.56)
 def remote():
- orient(21,-26,-23)
- rr('Titanium enclosure',0,0,0,2.18,6.5,.51,.55,silver,.145)
- rr('Reflective chamfer',0,0,.233,2.11,6.42,.105,.53,chrome,.046)
- rr('Inlay',0,0,.285,2.045,6.358,.082,.51,dark,.034)
- rr('Face',0,0,.324,2.01,6.326,.04,.5,black,.017)
- rr('Power · side',1.078,.72,-.01,.12,1.04,.21,.059,batt,.047)
- for j in [-1,1]:
-  disk('Mic',.57*j,2.71,.35,.032,.01,ink,.002)
- rr('LED window',0,2.715,.35,.25,.052,.02,.025,cyan,.007)
- y=1.4
- disk('Thumb recess',0,y,.352,.926,.033,ink)
- disk('Diamond cut bezel',0,y,.376,.898,.058,chrome,.019)
- annulus('D-pad',0,y,.441,.559,.873,.152,batt,.06)
- for rr0 in (.68,.699,.72,.74,.758,.779,.799):
-  ring('Machining',0,y,.516,rr0,.0028,batt)
- disk('Inlay',0,y,.415,.56,.091,ink)
- ring('Blue light guide',0,y,.473,.525,.014,cyan)
- disk('OK',0,y,.48,.494,.125,black,.05)
- label('OK label',0,y,.546,'OK',.225,white)
+ # Dimensions estimated from the owner's front photograph. No casing mark.
+ orient(12,-18,-18)
+ camera.ortho_scale=7.88
+ housing=mat('Graphite polymer','15191f',.28,.34,.19)
+ pad=mat('Carbon soft touch','191f26',.15,.38,.16)
+ milk=mat('Porcelain keycaps','eff5f3',.10,.29,.12)
+ symbols=mat('Black ink','060910',.02,.52)
+ rim=mat('Seam','4c5467',.65,.29)
+ rr('Lower shell',0,0,-.076,2.035,7.13,.478,.395,housing,.178)
+ rr('Seam',0,0,.117,2.042,7.127,.074,.395,rim,.026)
+ rr('Upper shell',0,0,.20,2.045,7.13,.208,.395,housing,.089)
+ rr('Matte face',0,0,.29,1.98,7.06,.062,.36,black,.027)
+ def key(n,x,y,m=pad,r=.211):
+  disk(n+' · recess',x,y,.324,r+.018,.025,ink,.01)
+  disk(n,x,y,.361,r,.107,m,.042)
+ def line(n,x,y,points,weight=.014,color=white):
+  stroke(n,x,y,.42,points,weight,color)
+ def shape(n,x,y,pts,m=symbols):
+  extrude(n,[(x+u,y+v) for u,v in pts],.442 if n=="Direction" else .420,.007,m,.002)
+ def mark(x,y,s,w,m):
+  o=label('Key · '+s,x,y,.421,s,.18,m)
+  o.data.font=font
+  b.context.view_layer.update()
+  o.data.size*=w/max(.001,o.dimensions.x)
+  # Convert printed legends to paths so no typeface is required to open the .blend.
+  b.ops.object.select_all(action='DESELECT');o.select_set(True);b.context.view_layer.objects.active=o
+  b.ops.object.convert(target='MESH')
+ font=b.data.fonts.load(os.environ.get('VARDEN_FONT','/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'))
+ # Power and pointer keys. The aperture between them is not a button.
+ x=.607;y=3.12
+ key('Power',-x,y)
+ ring('Power',-x,y,.42,.089,.012,red,118,422)
+ line('Power',-x,y,[(0,.11),(0,.008)],.012,red)
+ disk('Microphone aperture',0,y,.326,.022,.011,ink,.004)
+ key('Pointer',x,y)
+ rr('Mouse body',x,y-.025,.422,.111,.149,.01,.054,white,.003)
+ line('Mouse cable',x,y,[(0,.055),(-.012,.084),(-.06,.106)],.009,white)
+ stroke('Split',x,y,.431,[(-.056,-.004),(.056,-.004)],.006,ink)
+ stroke('Split',x,y,.431,[(0,-.003),(0,.055)],.006,ink)
+ # Bookmark, microphone, settings.
+ y=2.175
+ key('Bookmark',-x,y)
+ line('Bookmark',-x,y,[(-.067,-.091),(-.067,.09),(.067,.09),(.067,-.091),(0,-.053),(-.067,-.091)],.013)
+ key('Settings',x,y)
+ annulus('Gear',x,y,.42,.037,.081,.013,white,.003)
+ for i in range(8):
+  a=i*pi/4
+  disk('Tooth',x+.08*cos(a),y+.08*sin(a),.42,.022,.013,white,.003)
+ y=2.327;key('Voice',0,y,milk,.22)
+ micblue=mat('Microphone blue','1673ce',.06,.32)
+ micred=mat('Microphone red','e93837',.06,.31)
+ rr('Mic',0,y+.045,.421,.076,.143,.01,.037,micblue,.003)
+ ring('Mic',0,y+.018,.42,.087,.014,micred,202,359)
+ ring('Mic',0,y+.018,.42,.087,.014,gold,182,222)
+ line('Mic',0,y,[(0,-.073),(0,-.113)],.014,mat('Green','00a76a',.05,.34))
+ # Four way ring with centre select.
+ y=1.255
+ disk('D-pad recess',0,y,.324,.791,.028,ink)
+ annulus('White direction ring',0,y,.373,.335,.768,.129,milk,.048)
  for i in range(4):
-  a=pi/2*i
-  disk('Direction',.72*cos(a),y+.72*sin(a),.524,.027,.014,white,.004)
- for j,k,name in [(-.451,-.01,'back'),(.451,-.01,'home'),(-.451,-.854,'play'),(.451,-.854,'mic'),(.451,-1.70,'mute'),(.451,-2.47,'power'),(-.451,-2.08,'sound')]:
-  if name=='sound':
-   rr('Volume rim',j,k,.355,.715,1.49,.082,.35,ink,.026)
-   rr('Volume rocker',j,k,.437,.668,1.435,.189,.334,batt,.066)
-  else:
-   disk(name+' recess',j,k,.35,.365,.036,ink)
-   disk(name,j,k,.439,.336,.178,blue if name=='mic' else batt,.054)
-  def line(pts,size=.019,m=white):stroke(name,j,k,.538,pts,size,m)
-  if name=='home':line([(-.128,-.108),(-.128,.027),(0,.14),(.128,.027),(.128,-.108),(-.128,-.108)])
-  if name=='back':line([(.052,.125),(-.08,0),(.052,-.125)],.026)
-  if name=='sound':
-   line([(-.132,.385),(.132,.385)]);line([(0,.253),(0,.517)]);line([(-.132,-.385),(.132,-.385)])
-  if name=='mic':
-   rr('Mic',j,k+.067,.539,.095,.189,.02,.047,white,.007)
-   ring('Mic',j,k+.02,.539,.104,.016,white,177,363);line([(0,-.083),(0,-.157)])
-  if name=='play':
-   extrude('Play',[(j-.14,k-.118),(j+.026,k),(j-.14,k+.118)],.54,.015,white,.003)
-   for xx in [.08,.146]:line([(xx,.113),(xx,-.113)],.018)
-  if name=='power':
-   ring('Power',j,k,.538,.117,.019,red,118,422);line([(0,.164),(0,.015)],.019,red)
-  if name=='mute':
-   line([(-.15,.05),(-.09,.05),(-.01,.116),(-.01,-.116),(-.09,-.05),(-.15,-.05),(-.15,.05)],.014)
-   line([(.049,.064),(.166,-.064)],.016);line([(.049,-.064),(.166,.064)],.016)
+  a=i*pi/2
+  shape('Direction',0,y,[(u*cos(a)-v*sin(a),u*sin(a)+v*cos(a)) for u,v in [(.596,0),(.49,.071),(.49,-.071)]])
+ key('Select',0,y,pad,.316);mark(0,y,'OK',.253,white)
+ # Lower arc.
+ y=.353;key('Back',-x,y);key('Play pause',x,y)
+ line('Back',-x,y,[(.117,0),(-.114,0)],.014)
+ line('Back',-x,y,[(-.035,.079),(-.114,0),(-.035,-.079)],.014)
+ shape('Play',x,y,[(-.096,-.068),(-.096,.068),(.009,0)],white)
+ for u in [.046,.099]:line('Pause',x,y,[(u,.067),(u,-.067)],.012)
+ y=.17;key('Home',0,y,milk,.228)
+ shape('Home',0,y,[(0,.106),(.117,-.011),(.086,-.011),(.086,-.093),(.024,-.093),(.024,-.025),(-.024,-.025),(-.024,-.093),(-.086,-.093),(-.086,-.011),(-.117,-.011)])
+ # Rockers and central keys.
+ y=-.663
+ for cx,n in [(-x,'Volume'),(x,'Channel')]:
+  rr(n+' recess',cx,y,.324,.503,1.083,.022,.246,ink,.009)
+  rr(n,cx,y,.363,.466,1.046,.107,.223,pad,.044)
+ for dy in [-.327,.327]:
+  line('Volume',-x,y+dy,[(-.071,0),(.071,0)],.014)
+  sign=1 if dy>0 else -1
+  line('Channel',x,y+dy,[(-.069,-.034*sign),(0,.033*sign),(.069,-.034*sign)],.012)
+ line('Plus',-x,y+.327,[(0,-.069),(0,.069)],.014);mark(x,y,'P',.121,white)
+ key('Mute',0,-.393,pad,.196);key('Menu',0,-.945,pad,.198)
+ mark(0,-.945,'МЕНЮ',.294,white)
+ for cx,cy in [(-x,y),(0,-.393)]:
+  line('Speaker',cx,cy,[(-.092,.029),(-.05,.029),(.002,.083),(.002,-.083),(-.05,-.029),(-.092,-.029),(-.092,.029)],.009)
+  for r in [.076,.107]:ring('Audio',cx,cy,.421,r,.008,white,-42,42)
+ line('Mute',0,-.393,[(-.091,.102),(.082,-.102)],.013)
+ # Four shortcut caps. The letters are modeled into the printed face.
+ for xx,yy,n in [(-.485,-1.55,'WINK'),(.485,-1.55,'VK Видео'),(-.485,-2.085,'RUTUBE'),(.485,-2.085,'USB')]:
+  rr(n+' recess',xx,yy,.325,.773,.415,.024,.205,ink,.008)
+  rr(n,xx,yy,.363,.741,.389,.111,.193,milk,.046)
+  if n=='WINK':
+   mark(xx-.055,yy,n,.408,symbols)
+   line(n,xx+.205,yy,[(-.021,.052),(.033,0),(-.021,-.052)],.023,mat('Orange','ff5317',.15,.24))
+  elif n=='VK Видео':
+   mark(xx+.068,yy,n,.442,symbols)
+   rr(n,xx-.226,yy,.425,.153,.136,.011,.04,micblue,.003)
+   rr(n,xx-.209,yy,.432,.127,.136,.008,.04,micred,.002)
+   extrude(n,[(xx-.226,yy-.033),(xx-.226,yy+.033),(xx-.175,yy)],.439,.005,white,.001)
+  elif n=='RUTUBE':
+   mark(xx,yy,n,.527,symbols);disk(n,xx+.271,yy+.047,.423,.012,.008,micred,.003)
+  else:mark(xx,yy,n,.331,symbols)
+
 def save_render(name):
  if args.source:
   args.source.mkdir(parents=True,exist_ok=True)

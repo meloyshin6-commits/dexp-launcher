@@ -99,6 +99,11 @@ shot 07-finish "Всё готово" "Готово"
 adb shell am start -W -n studio.varden.tv/.Home
 sleep 5
 shot 08-home "studio.varden.tv"
+mem(){
+ echo "AVD snapshot $1"
+ adb shell dumpsys meminfo -s studio.varden.tv | grep -E 'TOTAL PSS|TOTAL RSS|TOTAL:' || true
+}
+mem home
 adb shell input keyevent 19
 sleep 1
 adb shell input keyevent 23
@@ -109,9 +114,25 @@ if cmp -s lab-shots/08-home.png lab-shots/09-settings.png; then
  exit 1
 fi
 adb shell input keyevent 20
-sleep 0.4
+sleep 0.5
+adb shell input keyevent 23
+shot 09a-pair "Подключить пульт"
+adb shell input keyevent 20 20
+sleep 0.5
+adb shell input keyevent 23
+shot 09b-shortcuts "Wink"
+adb shell input keyevent 23
+shot 09c-bind "Отмена"
+# Synthetic function key. No claim about the physical remote's key codes.
+adb shell input keyevent KEYCODE_F5
+shot 09d-bound "Назначено"
+mem shortcut
+adb shell input keyevent 4
+sleep 0.6
+adb shell input keyevent 4
+sleep 0.6
 adb shell input keyevent 20
-sleep 0.4
+sleep 0.5
 adb shell input keyevent 23
 shot 10-sound "Звуковой выход"
 adb shell input keyevent 4
@@ -122,3 +143,11 @@ adb shell input keyevent 21
 sleep 0.5
 adb shell input keyevent 23
 shot 11-search "Поиск фильмов и приложений"
+
+adb shell am start -W -a android.settings.SETTINGS
+sleep 2
+mem background
+adb shell am start -W -n studio.varden.tv/.Home
+sleep 2
+shot 12-resume "studio.varden.tv"
+mem resumed

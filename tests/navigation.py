@@ -80,7 +80,8 @@ def settings_test(browser,width):
  assert p.evaluate("JSON.parse(prefsData).light===true")
  assert first==snap(),"Light mode changed offline home pixels"
  # Confirm the hand-off from each visible menu entry to the native bridge.
- routes={'settings':{0:'wifi',1:'bt',4:'apps-panel',8:'settings'},
+ routes={'settings':{0:'wifi',4:'apps-panel',8:'settings'},
+         'remotes':{0:'pair',1:'bt'},
          'av':{0:'screen',1:'sound',2:'access'},
          'stores':{0:'google',1:'com.android.vending',2:'ru.vk.store',3:'accounts'},
          'display':{5:'home'},'timePanel':{0:'clock',1:'locale'},
@@ -134,10 +135,79 @@ def studio_test(browser,width):
  p.close()
  print('PASS',width,'offline artwork, rapid input, clock, time zone and panel close')
 
+def remote_test(browser,width):
+ p=browser.new_page(viewport={"width":width,"height":int(width*9/16)},reduced_motion="reduce")
+ errors=[]
+ p.on('pageerror',lambda e: errors.append(str(e)))
+ p.add_init_script(MOCK+"""net=false;entries=[{name:'Wink',id:'wink.pkg'},{name:'VK Видео',id:'vk.pkg'},{name:'RUTUBE',id:'ru.pkg'}];
+ const startTimer=window.setInterval.bind(window),endTimer=window.clearInterval.bind(window);
+ window.timers=new Set();
+ window.setInterval=(...a)=>{let id=startTimer(...a);timers.add(id);return id};
+ window.clearInterval=(id)=>{timers.delete(id);endTimer(id)};""")
+ p.goto((ROOT/'home/assets/index.html').as_uri())
+ def check(cond):
+  assert p.evaluate(cond), (cond,p.evaluate('[zone,idx,modal?.label,modal?.pos,modal?.probe,calls]'),errors)
+ def lights(points):
+  p.locator('.showcase[data-art="remote"] canvas.keylights').wait_for(state="visible",timeout=5500)
+  assert p.evaluate("""points=>points.every(([x,y])=>modal.lights.getContext('2d').getImageData(x,y,1,1).data[3]>0)""",points),points
+ p.evaluate('settings();key("Down");key("Enter")')
+ lights([[449,306],[365,380]])
+ buttons=p.locator('.drawer button')
+ buttons.nth(2).hover()
+ check("modal.pos===2")
+ buttons.nth(2).click()
+ lights([[327,583]])
+ p.mouse.wheel(0,120)
+ buttons.nth(1).locator('strong').wait_for()
+ p.locator('.drawer button.focus',has_text='VK Видео').wait_for(timeout=4000)
+ lights([[423,614]])
+ p.keyboard.press('ArrowUp')
+ check("modal.pos===0")
+ p.keyboard.press('Enter')
+ check("modal.learn===0")
+ p.mouse.click(15,15,button='right')
+ check("modal.panel==='shortcuts'&&!prefs.keys")
+ for slot,xy in enumerate([[327,583],[423,614],[313,638],[409,670]]):
+  if slot:p.keyboard.press('ArrowDown')
+  p.keyboard.press('Enter')
+  lights([xy])
+  if slot==1:
+   p.evaluate('remoteSignal(1,2,135,72)')
+   check("modal.learn===1&&!prefs.keys.vk")
+  p.evaluate("i=>remoteSignal(1,2,135+i,72+i)",slot)
+  check("modal.panel==='shortcuts'&&!!JSON.parse(prefsData).keys[shortcuts[modal.pos][0]]")
+ p.evaluate("closeMenu();calls.length=0;remoteSignal(9,9,135,72)")
+ check("calls.length===0")
+ saved=p.evaluate("prefsData")
+ p.reload()
+ p.evaluate("s=>{prefs=JSON.parse(s);calls.length=0;for(let i=0;i<4;i++)remoteSignal(1,2,135+i,72+i)}",saved)
+ check("calls.join(',')==='wink.pkg,vk.pkg,ru.pkg,storage'")
+ p.evaluate('probeRemote();key("Left")')
+ lights([[395,289]])
+ p.evaluate("remoteSignal(1,2,138,75)")
+ lights([[409,670]])
+ check("modal.testSlot===3&&calls.length===4")
+ p.evaluate("key('Escape');key('Up');key('Enter');key('Enter');key('Down');key('Enter')")
+ check("!JSON.parse(prefsData).keys.wink")
+ p.evaluate('key("Enter");pauseUI();remoteSignal(1,2,138,75)')
+ check("!active&&!modal&&timers.size===0&&calls.length===4")
+ p.evaluate("resumeUI();resumeUI();goHome()")
+ check("active&&timers.size===3")
+ p.locator('footer button').nth(1).hover()
+ check("zone==='dock'&&idx===1")
+ p.keyboard.press('ArrowRight')
+ check("idx===2")
+ p.locator('footer button').nth(0).click()
+ check("calls.at(-1)===dock[0].id")
+ assert not errors,errors
+ p.close()
+ print('PASS',width,'pair lights, pointer, wheel, arrows, 4 shortcuts, conflicts, pause and resume')
+
 with sync_playwright() as pw:
  b=pw.chromium.launch(executable_path=os.getenv('CHROME','/usr/bin/chromium'),args=['--disable-gpu'])
  for w in [1280,1920]:
   test(b,w)
   settings_test(b,w)
   studio_test(b,w)
+  remote_test(b,w)
  b.close()

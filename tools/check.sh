@@ -7,6 +7,7 @@ J=${ANDROID_JAR:-$SDK/platforms/android-35/android.jar}
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 node --check home/assets/ui.js
+node --check home/assets/controls.js
 python3 -m py_compile studio/render.py
 mkdir "$d/host"
 javac -encoding UTF-8 -d "$d/host" ota/src/studio/varden/ota/RollbackGate.java tests/GateTest.java

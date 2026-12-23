@@ -28,8 +28,23 @@ final class Illustration extends ImageView {
  private volatile boolean closed;
  private int displayed=-1;
  private Dial dial;
+ // Coordinates from the 12°, -18°, -18° Blender rig. No animated blur pass.
+ private final android.graphics.Paint halo=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+ private final android.graphics.Matrix face=new android.graphics.Matrix();
+ private void highlight(android.graphics.Canvas c,float x,float y,float radius){
+  halo.setStyle(android.graphics.Paint.Style.STROKE);
+  halo.setColor(0x5032dcff);halo.setStrokeWidth(.125f);c.drawCircle(x,y,radius,halo);
+  halo.setColor(0xff103559);halo.setStrokeWidth(.062f);c.drawCircle(x,y,radius,halo);
+  halo.setColor(0xff65f5ff);halo.setStrokeWidth(.039f);c.drawCircle(x,y,radius,halo);
+  halo.setColor(0x2d3ffaff);halo.setStyle(android.graphics.Paint.Style.FILL);c.drawCircle(x,y,radius,halo);
+ }
  @Override protected void onDraw(android.graphics.Canvas canvas){
   super.onDraw(canvas);
+  if(displayed==0){
+   canvas.save();canvas.scale(getWidth()/864f,getHeight()/864f);canvas.concat(face);
+   highlight(canvas,0,-1.255f,.336f);highlight(canvas,-.607f,-.353f,.229f);
+   canvas.restore();
+  }
   if(displayed==4&&!closed&&isShown()&&getWindowVisibility()==VISIBLE){
    if(dial==null)dial=new Dial();
    long millis=System.currentTimeMillis();
@@ -40,6 +55,7 @@ final class Illustration extends ImageView {
  Illustration(Context context){
   super(context);
   assets=context.getAssets();
+  face.setValues(new float[]{99.17454f,-26.44197f,415.8031f,32.22376f,104.1764f,436.80452f,0,0,1});
   setScaleType(ScaleType.FIT_CENTER);
   setFocusable(false);
   thread.start();decode=new Handler(thread.getLooper());
