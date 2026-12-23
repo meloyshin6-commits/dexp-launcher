@@ -43,7 +43,29 @@ function clock(){
  $('#weather').textContent=connected&&!prefs.hideWeather&&feed.temp?'Самара  '+feed.temp:'';
  $('#network').innerHTML=connected?(sys.network==='Ethernet'?'Ethernet':icon('wifi')):'Офлайн';
 }
-function listFor(a){if(!a||!connected)return [];return channel.filter(x=>x.pkg===a.id&&!x.resume).concat(feed[a.service]||[])}
+// Build indexes once per feed snapshot. The sort comparator and D-pad
+// handlers only need lookups, not a full scan for each installed app.
+const emptyList=Object.freeze([]);
+let grouped=new Map(),catalogs=new Map(),continued=[];
+function indexChannels(){
+ const installed=new Map(apps.map(a=>[a.id,a]));
+ grouped=new Map();catalogs=new Map();continued=[];
+ for(const m of channel){
+  const a=installed.get(m.pkg);if(!a)continue;
+  m.service=a.service;m.provider=a.name;
+  if(m.resume){continued.push(m);continue}
+  if(!grouped.has(m.pkg))grouped.set(m.pkg,[]);
+  grouped.get(m.pkg).push(m)
+ }
+ for(const a of apps){
+  const local=grouped.get(a.id),remote=feed[a.service];
+  catalogs.set(a.id,local&&remote?local.concat(remote):local||remote||emptyList)
+ }
+}
+function listFor(a){
+ if(!a||!connected)return emptyList;
+ return a.web?feed[a.service]||emptyList:catalogs.get(a.id)||emptyList
+}
 function service(m){return (brands[m.service]||[])[0]||m.provider||''}
 function networkChanged(){
  if(!active)return;let next=tv.online();if(next===connected)return;
@@ -67,7 +89,7 @@ function syncFeeds(){
  let prev=dock[idx]&&dock[idx].id;
  let selected=rows[row]&&rows[row].items[col],shelf=rows[row]&&rows[row].name;
  feed=JSON.parse(tv.feeds());channel=JSON.parse(tv.channelList());
- channel.forEach(m=>{let a=apps.find(a=>a.id===m.pkg);if(a){m.service=a.service;m.provider=a.name}});
+ indexChannels();
  let base=apps.slice().sort((a,b)=>Number(!!listFor(b).length)-Number(!!listFor(a).length)||Number(!!b.service)-Number(!!a.service)||a.name.localeCompare(b.name));
  let web=!connected||prefs.noWeb?[]:['kion','start','ivi'].filter(s=>!pkg(s)&&feed[s]&&feed[s].length).map(s=>({id:'web-'+s,name:brands[s][0],service:s,web:true}));
  let pool=base.filter(a=>listFor(a).length).concat(web,base.filter(a=>!listFor(a).length));
@@ -85,10 +107,10 @@ function syncFeeds(){
 }
 function rebuild(){
  rows=[];function add(name,items){if(items.length)rows.push({name,items})}
- add('Продолжить просмотр',channel.filter(m=>m.resume));
+ add('Продолжить просмотр',continued);
  add('Мой список',prefs.saved||[]);
  let shelves=[];
- for(let a of apps){let items=channel.filter(m=>m.pkg===a.id&&!m.resume);if(items.length)shelves.push({name:a.name,items})}
+ for(let a of apps){let items=grouped.get(a.id);if(items?.length)shelves.push({name:a.name,items})}
  for(let s of ['kion','start','ivi'])if((!prefs.noWeb||pkg(s))&&feed[s]&&feed[s].length)shelves.push({name:brands[s][0],items:feed[s]});
  let mixed=[];for(let j=0;j<20;j++)for(let r of shelves)if(r.items[j])mixed.push(r.items[j]);
  add('Фильмы и сериалы',mixed);rows.push(...shelves);

@@ -34,12 +34,17 @@ B=$ANDROID_HOME/build-tools/35.0.0
 J=$ANDROID_HOME/platforms/android-35/android.jar
 export CI_SIGN=$(openssl rand -hex 18)
 keytool -genkeypair -keystore "$d/lab.p12" -storepass:env CI_SIGN -alias temporary -keyalg RSA -keysize 2048 -validity 2 -dname CN=Ephemeral
-mkdir -p "$d/tests"
+mkdir -p "$d/tests" "$d/streams"
+if ! command -v ffmpeg >/dev/null; then
+ python3 -m pip install --user imageio-ffmpeg==0.6.0
+fi
+python3 tests/avc_fixture.py "$d/streams/switch.bin"
 for m in home Setup tests/wizard;do
  args=()
  if [ -d "$m/res" ];then "$B/aapt2" compile --dir "$m/res" -o "$d/$m.zip";args+=("$d/$m.zip");fi
  if [ -d "$m/assets" ];then args+=(-A "$m/assets");fi
  if [ "$m" = home ];then args+=(-A Setup/assets);fi
+ if [ "$m" = tests/wizard ];then args+=(-A "$d/streams");fi
  "$B/aapt2" link -I "$J" --manifest "$m/AndroidManifest.xml" "${args[@]}" -o "$d/$m.apk"
  mkdir "$d/$m"
  javac -encoding UTF-8 -source 8 -target 8 -proc:none -bootclasspath "$J:$B/core-lambda-stubs.jar" -d "$d/$m" $(find "$m/src" -name '*.java')
@@ -98,6 +103,17 @@ shot(){
  adb logcat -d -t 1500 | grep -Ei 'chromium|AndroidRuntime|VardenWindow' | tail -22 || true
  return 1
 }
+# Stream and SurfaceView belong only to the test APK, outside the TV product.
+adb shell am start -W -n studio.varden.lab/.SwitchProbe
+for try in $(seq 1 43); do
+ sleep 1
+ adb logcat -d -s VardenAvTest:I > "$d/stream.log"
+ if grep -Eq 'PASS|FAIL' "$d/stream.log";then break;fi
+done
+cat "$d/stream.log"
+avc_ok=0
+if grep -Fq 'PASS 135 ordered frames' "$d/stream.log";then avc_ok=1;fi
+adb shell am force-stop studio.varden.lab
 adb shell am start -W -n studio.varden.setup/.FirstRun
 adb shell input keyevent 19
 shot 01-remote "Пульт работает" "Пульт"
@@ -235,3 +251,5 @@ shot 16-remote "Пульты и Bluetooth"
 adb shell input keyevent 20 20 23
 shot 17-saved "Назначено"
 echo "PASS Cold boot, zone, home, shortcut persistence"
+# Do not hide a decoder failure behind passing launcher checks.
+test "$avc_ok" = 1

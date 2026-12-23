@@ -205,6 +205,32 @@ def remote_test(browser,width):
  p.close()
  print('PASS',width,'pair lights, pointer, wheel, arrows, 4 shortcuts, conflicts, pause and resume')
 
+def catalog_test(browser,width):
+ p=browser.new_page(viewport={"width":width,"height":int(width*9/16)},reduced_motion="reduce")
+ errors=[]
+ p.on('pageerror',lambda e: errors.append(str(e)))
+ p.route('https://art.varden.invalid/**',lambda r:r.abort())
+ p.add_init_script(MOCK)
+ p.goto((ROOT/'home/assets/index.html').as_uri())
+ p.evaluate("""()=>{
+  entries=[{name:'Иви',id:'local.ivi'},...Array.from({length:99},(_,i)=>({id:'local.'+i,name:'Студия '+i}))];
+  items={ivi:[{name:'Веб',service:'ivi',url:'https://www.ivi.ru/watch/sample',image:'https://art.invalid/ivi'}]};
+  ch=Array.from({length:100},(_,i)=>({pkg:i===0?'local.ivi':'local.'+(i%30),resume:i%11===1,
+     name:'Фильм '+i,target:'test'+i,image:'https://art.invalid/'+i}));
+  refresh()
+ }""")
+ assert p.evaluate("apps.length===100&&continued.length===9&&listFor(apps[0]).map(m=>m.name).join()==='Фильм 0,Веб'")
+ assert p.evaluate("listFor(apps[0])===listFor(apps[0])&&grouped.get('local.ivi').length===1")
+ p.evaluate("library('Иви');syncFeeds()")
+ assert p.evaluate("rows[row].items[col].target==='test0'")
+ p.evaluate("goHome();entries=[];refresh()")
+ assert p.evaluate("!continued.length&&!grouped.size&&dock[0].web&&listFor(dock[0]).length===1")
+ p.evaluate("net=false;networkChanged()")
+ assert p.evaluate("dock.length===1&&dock[0]===grid&&!listFor(grid).length")
+ assert not errors,errors
+ p.close()
+ print('PASS',width,'100 apps and 100 channel entries, ordering, resume, uninstall and offline')
+
 with sync_playwright() as pw:
  b=pw.chromium.launch(executable_path=os.getenv('CHROME','/usr/bin/chromium'),args=['--disable-gpu'])
  for w in [1280,1920]:
@@ -212,4 +238,5 @@ with sync_playwright() as pw:
   settings_test(b,w)
   studio_test(b,w)
   remote_test(b,w)
+  catalog_test(b,w)
  b.close()
