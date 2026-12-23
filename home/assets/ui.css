@@ -16,7 +16,7 @@ svg{width:1.65vw;height:1.65vw;display:block}
 button{font:inherit;border:none;background:#ffffff1c;color:white;border-radius:4vw;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0;outline:none;transition:transform .18s}
 #gear,aside button,#actions button{height:3.6vw;width:3.6vw}
 #gear{margin-left:1.3vw}
-#hero{position:absolute;top:23%;left:4.6%;width:51%;transition:transform .28s}
+#hero{position:absolute;top:23%;left:4.6%;width:51%}
 #service{font-weight:900;letter-spacing:-.045em;font-size:2vw;text-shadow:0 .15vw .8vw #04061080}
 h1{font-size:4.75vw;letter-spacing:-.045em;line-height:1.04;margin:1.2vw 0 1.35vw;font-weight:700;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-shadow:0 .22vw 1.4vw #0006}
 #meta{font-size:1.37vw;color:#f1f2fd;display:flex;align-items:center}
@@ -112,7 +112,11 @@ footer{bottom:9.6%}
 #identity .tile{transform:scale(2.42)}
 #identity .tile:after{filter:none;opacity:0}
 #identity .badge{display:none}
-.library #hero{transform:translate(7.55vw,-8vh)}
+/* Let the browser render text at its final layout coordinates when motion ends. */
+.browsed #hero{animation:backToDock .28s ease}
+.library #hero{top:18%;left:11.5%;animation:intoLibrary .28s ease}
+@keyframes intoLibrary{from{transform:translate(-7.55vw,8vh)}}
+@keyframes backToDock{from{transform:translate(7.55vw,-8vh)}}
 .library header strong{visibility:hidden}
 aside{top:6%;left:3%;padding:.46vw .55vw;background:#121721a9}
 aside button{margin:.86vw 0}

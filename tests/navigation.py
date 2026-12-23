@@ -405,6 +405,23 @@ def browse_test(browser,width):
   p.locator(f'.showcase[data-art="{name}"] img').wait_for(state="attached",timeout=6000)
   assert p.evaluate("recentPreviews.size<=2 && modal.image.naturalWidth===864")
  art('wifi')
+ # Simulate the remote's repeat cadence without depending on runner speed.
+ # Observe the scheduled image deadlines. Labels and OK must update immediately.
+ assert p.evaluate("""()=>{
+  const schedule=window.setTimeout;
+  let now=performance.now()+1000,deadlines=[];
+  try{
+   performance.now=()=>now;
+   window.setTimeout=(fn,ms,...args)=>{deadlines.push(ms);return schedule(fn,ms,...args)};
+   for(let i=0;i<36;i++){
+    key(i%12<6?'Down':'Up');
+    const expected=i%12<6?i%12+1:11-i%12;
+    if(modal.pos!==expected||modal.caption.textContent!==modal.items[expected][0])return false;
+    now+=100
+   }
+   return deadlines.length>=30&&deadlines[0]<100&&deadlines.slice(1).every(delay=>delay>100)
+  }finally{window.setTimeout=schedule;delete performance.now;delete modal.lastStep}
+ }"""),"Unexpected delay or wrong focus during fast movement in Settings"
  p.evaluate("window.original=modal.image;key('Down')")
  art('remote')
  p.evaluate("key('Up')")
@@ -425,15 +442,16 @@ def browse_test(browser,width):
  p.close()
  print('PASS',width,'80 arrows, 78 new cards, 4 final image sources, live actions, stable clock, bounded Settings image cache')
 
-with sync_playwright() as pw:
- b=pw.chromium.launch(executable_path=os.getenv('CHROME','/usr/bin/chromium'),args=['--disable-gpu'])
- for w in [1280,1920]:
-  test(b,w)
-  settings_test(b,w)
-  studio_test(b,w)
-  remote_test(b,w)
-  catalog_test(b,w)
-  focus_test(b,w)
-  poster_test(b,w)
-  browse_test(b,w)
- b.close()
+if __name__=="__main__":
+ with sync_playwright() as pw:
+  b=pw.chromium.launch(executable_path=os.getenv('CHROME','/usr/bin/chromium'),args=['--disable-gpu'])
+  for w in [1280,1920]:
+   test(b,w)
+   settings_test(b,w)
+   studio_test(b,w)
+   remote_test(b,w)
+   catalog_test(b,w)
+   focus_test(b,w)
+   poster_test(b,w)
+   browse_test(b,w)
+  b.close()
