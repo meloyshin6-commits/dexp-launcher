@@ -129,7 +129,7 @@ function tile(a){
   else if(a.service==='yt')t.innerHTML='<span style="color:#111"><b style="background:red;color:white;padding:.05em .36em;border-radius:.34em;font-size:.73em">▶</b> YouTube</span>';
   else t.textContent=b[0];
   if(a.web)t.appendChild(el('span','badge','Веб'));
- }else{if(a.icon){let img=new Image();img.src=a.icon;t.appendChild(img);}t.appendChild(el('small','',a.name))}
+ }else{t.classList.add('appicon');if(a.icon){let img=new Image();img.src=a.icon;t.appendChild(img);}t.appendChild(el('small','',a.name))}
  return t
 }
 function focus(btn,on){btn.classList.toggle('focus',on)}

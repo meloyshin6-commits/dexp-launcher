@@ -126,8 +126,14 @@ public class Home extends Activity {
       JSONObject row=new JSONObject().put("id",id).put("name",ri.loadLabel(pm).toString());
       String icon=iconCache.get(id);
       if(icon==null){
-      Drawable d=ri.loadIcon(pm);Bitmap bm=Bitmap.createBitmap(96,96,Bitmap.Config.ARGB_8888);
-      d.setBounds(0,0,96,96);d.draw(new Canvas(bm));
+      Drawable d=null;
+      try{
+       int res=ai.getIconResource();
+       if(res!=0)d=pm.getResourcesForApplication(ai.applicationInfo).getDrawableForDensity(res,480,null);
+      }catch(RuntimeException ignored){}catch(PackageManager.NameNotFoundException ignored){}
+      if(d==null)d=ri.loadIcon(pm);
+      Bitmap bm=Bitmap.createBitmap(144,144,Bitmap.Config.ARGB_8888);
+      d.setBounds(0,0,144,144);d.draw(new Canvas(bm));
       java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();bm.compress(Bitmap.CompressFormat.PNG,100,out);bm.recycle();
       icon="data:image/png;base64,"+android.util.Base64.encodeToString(out.toByteArray(),2);
       iconCache.put(id,icon);

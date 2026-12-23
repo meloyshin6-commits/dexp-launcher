@@ -125,7 +125,9 @@ public final class FirstRun extends Activity {
     button("Пропустить",()->move(4));break;
    case 4:
     heading("Часовой пояс","Часовой пояс устройства · "+TimeZone.getDefault().getID());
-    button("Самара  ·  UTC+4",this::samara);
+    java.text.SimpleDateFormat localClock=new java.text.SimpleDateFormat("HH:mm",java.util.Locale.ROOT);
+    localClock.setTimeZone(TimeZone.getTimeZone("Europe/Samara"));
+    button("Самара  ·  UTC+4     "+localClock.format(new java.util.Date()),this::samara);
     button("Другой город и время",()->open(Settings.ACTION_DATE_SETTINGS));
     button("Оставить системную зону",()->move(5));break;
    case 5:
@@ -133,7 +135,7 @@ public final class FirstRun extends Activity {
     button("Продолжить",()->move(6));button("Изображение",()->open(Settings.ACTION_DISPLAY_SETTINGS));
     button("Звук",()->open(Settings.ACTION_SOUND_SETTINGS));break;
    case 6:
-    heading("Всё готово",""+TimeZone.getDefault().getID()+"    ·    "+(online()?"Сеть подключена":"Без сети"));
+    heading("Всё готово",TimeZone.getDefault().getID()+"    ·    "+(online()?"Сеть подключена":"Без сети"));
     button("На главный экран",this::complete);button("Вернуться к началу",()->move(0));break;
   }
  }

@@ -53,11 +53,12 @@ adb install "$d/home-aligned.apk"
 adb install "$d/Setup-aligned.apk"
 shot(){
  sleep 1
- adb exec-out screencap -p > "lab-shots/$1.png"
- test -s "lab-shots/$1.png"
  adb shell uiautomator dump /sdcard/varden-lab.xml >/dev/null
  adb exec-out cat /sdcard/varden-lab.xml > "$d/window"
  grep -Fq "$2" "$d/window" || { head -c 900 "$d/window"; exit 1; }
+ sleep 0.6
+ adb exec-out screencap -p > "lab-shots/$1.png"
+ test -s "lab-shots/$1.png"
  echo "OK $1"
 }
 adb shell am start -W -n studio.varden.setup/.FirstRun
@@ -81,5 +82,18 @@ shot 07-finish "Всё готово"
 adb shell am start -W -n studio.varden.tv/.Home
 sleep 5
 shot 08-home "studio.varden.tv"
-adb shell input keyevent 19 23
+adb shell input keyevent 19
+sleep 1
+adb shell input keyevent 23
 shot 09-settings "Сеть и интернет"
+
+if cmp -s lab-shots/08-home.png lab-shots/09-settings.png; then
+ echo "No visible settings transition"
+ exit 1
+fi
+adb shell input keyevent 20 20 23
+shot 10-sound "Звуковой выход"
+adb shell input keyevent 4 4
+sleep 1
+adb shell input keyevent 21 23
+shot 11-search "Поиск фильмов и приложений"
