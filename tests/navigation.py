@@ -315,9 +315,15 @@ def poster_test(browser,width):
  p.evaluate("pauseUI()")
  finish('4')
  assert p.evaluate("!$('#scene img')&&!active")
+ # After a successful load in the background, WebView may reuse the
+ # decoded image. Require a fresh image load event and the correct pixels
+ # on screen, whether it comes from memory or from another request.
+ count=p.evaluate("window.loads")
+ p.unroute('https://art.varden.invalid/**')
+ p.route('https://art.varden.invalid/**',lambda r:r.fulfill(
+      path=ROOT/'Setup/assets/intro/grid.webp',content_type='image/webp'))
  p.evaluate("resumeUI()")
- finish('4')
- p.wait_for_function("() => document.querySelector('#scene img')?.src.endsWith('%2F4')")
+ p.wait_for_function("n=>window.loads>n&&document.querySelector('#scene img')?.src.endsWith('%2F4')",arg=count,timeout=5000)
  assert p.evaluate("active&&connected&&$('#scene img').naturalWidth===864&&!$('#identity').childElementCount")
  assert not errors,errors
  p.close()
