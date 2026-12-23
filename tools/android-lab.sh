@@ -20,22 +20,46 @@ hw.keyboard=yes
 hw.dPad=yes
 hw.mainKeys=yes
 CONFIG
-if [[ -c /dev/kvm && ! -w /dev/kvm ]]; then
- sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-fi
 adb start-server
-emulator @varden-ci -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics > "$d/emu.log" 2>&1 &
-emu=$!
-trap 'tail -12 "$d/emu.log"; kill "$emu" 2>/dev/null || true; rm -rf "$d"' EXIT
+start_avd(){
+ # The runner can recreate /dev/kvm after the last VM exits. Check access
+ # at each cold boot, limited to this user on the disposable hosted VM.
+ test -c /dev/kvm
+ if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+  sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+ fi
+ test -r /dev/kvm && test -w /dev/kvm || return 1
+ emulator @varden-ci -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics >> "$d/emu.log" 2>&1 &
+ emu=$!
+}
+start_avd
+clean_lab(){
+ local code=$?
+ if [[ "$code" != 0 ]];then
+  echo "Android lab stopped with code $code"
+  timeout 6 adb shell dumpsys window windows | grep mCurrentFocus || true
+  timeout 6 adb logcat -d -t 800 | grep -Ei 'AndroidRuntime|studio.varden.setup|VardenLab|VardenAvTest' | tail -22 || true
+ fi
+ tail -12 "$d/emu.log"
+ kill "$emu" 2>/dev/null || true
+ rm -rf "$d"
+}
+trap clean_lab EXIT
 B=$ANDROID_HOME/build-tools/35.0.0
 J=$ANDROID_HOME/platforms/android-35/android.jar
 export CI_SIGN=$(openssl rand -hex 18)
 keytool -genkeypair -keystore "$d/lab.p12" -storepass:env CI_SIGN -alias temporary -keyalg RSA -keysize 2048 -validity 2 -dname CN=Ephemeral
-for m in home Setup;do
+mkdir -p "$d/tests" "$d/streams"
+if ! command -v ffmpeg >/dev/null; then
+ python3 -m pip install --user imageio-ffmpeg==0.6.0
+fi
+python3 tests/avc_fixture.py "$d/streams/switch.bin"
+for m in home Setup tests/wizard;do
  args=()
  if [ -d "$m/res" ];then "$B/aapt2" compile --dir "$m/res" -o "$d/$m.zip";args+=("$d/$m.zip");fi
  if [ -d "$m/assets" ];then args+=(-A "$m/assets");fi
  if [ "$m" = home ];then args+=(-A Setup/assets);fi
+ if [ "$m" = tests/wizard ];then args+=(-A "$d/streams");fi
  "$B/aapt2" link -I "$J" --manifest "$m/AndroidManifest.xml" "${args[@]}" -o "$d/$m.apk"
  mkdir "$d/$m"
  javac -encoding UTF-8 -source 8 -target 8 -proc:none -bootclasspath "$J:$B/core-lambda-stubs.jar" -d "$d/$m" $(find "$m/src" -name '*.java')
@@ -45,109 +69,240 @@ for m in home Setup;do
  "$B/apksigner" sign --ks "$d/lab.p12" --ks-pass env:CI_SIGN "$d/$m-aligned.apk"
 done
 unset CI_SIGN
-timeout 240 adb wait-for-device
-timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2;done'
-adb shell input keyevent 82
-adb shell svc wifi disable
-adb shell svc data disable
-adb install "$d/home-aligned.apk"
-adb install "$d/Setup-aligned.apk"
+value(){ timeout 30 adb shell "$@" | tr -d '\r'; }
+wait_boot(){
+ echo "Waiting for clean boot on $ANDROID_SERIAL"
+ for attempt in $(seq 1 60);do
+  if ! kill -0 "$emu" 2>/dev/null;then echo "Emulator exited before connecting";return 1;fi
+  if timeout 2 adb get-state 2>/dev/null | grep -Fxq device;then break;fi
+  sleep 1
+ done
+ timeout 8 adb wait-for-device
+ timeout 150 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2;done'
+ test "$(value getprop ro.kernel.qemu)" = 1 || test "$(value getprop ro.boot.qemu)" = 1
+ test "$(value getprop ro.build.version.sdk)" = 31
+ timeout 40 adb emu avd name | tr -d '\r' | grep -Fx varden-ci
+ sleep 2
+ timeout 40 adb shell wm dismiss-keyguard
+}
+flags(){
+ local device user
+ device=$(value settings get global device_provisioned)
+ user=$(value settings get secure user_setup_complete)
+ echo "Profile flags: device=$device user=$user"
+ [[ "$device" == "$1" && "$user" == "$1" ]]
+}
+check_home(){
+ local result
+ result=$(value cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME)
+ echo "Default HOME: $result"
+ grep -Fq studio.varden.tv/.Home <<< "$result"
+}
+wait_boot
+timeout 40 adb shell svc wifi disable
+timeout 40 adb shell svc data disable
+timeout 40 adb install --no-incremental "$d/Setup-aligned.apk"
+timeout 40 adb install -t --no-incremental "$d/tests/wizard-aligned.apk"
+# Development permission on this empty emulator only. The lab has no platform keys.
+timeout 40 adb shell pm grant studio.varden.setup android.permission.WRITE_SECURE_SETTINGS
 shot(){
  sleep 1
  for attempt in 1 2 3;do
-   if adb shell uiautomator dump /sdcard/varden-lab.xml >/dev/null;then
-     adb exec-out cat /sdcard/varden-lab.xml > "$d/window"
+   if timeout 14 adb shell uiautomator dump /sdcard/varden-lab.xml >/dev/null;then
+     timeout 40 adb exec-out cat /sdcard/varden-lab.xml > "$d/window"
    else
      : > "$d/window"
    fi
    sleep 0.6
-   adb exec-out screencap -p > "lab-shots/$1.png"
+   timeout 40 adb exec-out screencap -p > "lab-shots/$1.png"
    test -s "lab-shots/$1.png"
    if grep -Fq "$2" "$d/window" && { [ -z "${3:-}" ] || grep -Fq "content-desc=\"$3\"" "$d/window"; };then echo "OK $1";return 0;fi
    grep -Eo '(text|content-desc)="[^"]+"' "$d/window" | head -c 460 || true
    sleep 1
  done
- adb shell dumpsys window windows | grep mCurrentFocus || true
- adb logcat -d -t 1500 | grep -Ei 'chromium|AndroidRuntime|VardenWindow' | tail -22 || true
+ timeout 40 adb shell dumpsys window windows | grep mCurrentFocus || true
+ timeout 40 adb logcat -d -t 1500 | grep -Ei 'chromium|AndroidRuntime|VardenWindow' | tail -22 || true
  return 1
 }
-adb shell am start -W -n studio.varden.setup/.FirstRun
-adb shell input keyevent 19
+# Stream and SurfaceView belong only to the test APK, outside the TV product.
+timeout 40 adb shell am start -W -n studio.varden.lab/.SwitchProbe
+for try in $(seq 1 43); do
+ sleep 1
+ timeout 40 adb logcat -d -s VardenAvTest:I > "$d/stream.log"
+ if grep -Eq 'PASS|FAIL' "$d/stream.log";then break;fi
+done
+cat "$d/stream.log"
+avc_ok=0
+if grep -Fq 'PASS 135 ordered frames' "$d/stream.log";then avc_ok=1;fi
+timeout 40 adb shell am force-stop studio.varden.lab
+timeout 40 adb shell am start -W -n studio.varden.setup/.FirstRun
+timeout 40 adb shell input keyevent 19
 shot 01-remote "Пульт работает" "Пульт"
-adb shell input keyevent 23
+timeout 40 adb shell input keyevent 23
 shot 02-locale "Язык и регион" "Глобус"
-adb shell input keyevent 23
+timeout 40 adb shell input keyevent 23
 shot 03-network "Интернет" "Wi-Fi"
 if grep -Fq 'Войти в Google позже' "$d/window";then
  # A validated network exposes the Google step. Do not start account sign-in.
- adb shell input keyevent 23
+ timeout 40 adb shell input keyevent 23
  shot 03b-google "Аккаунт Google" "Профиль"
- adb shell input keyevent 4
+ timeout 40 adb shell input keyevent 4
  shot 03c-network "Интернет" "Wi-Fi"
 fi
-adb shell input keyevent 20 23
+timeout 40 adb shell input keyevent 20 23
 shot 04-zone "Самара" "Часы"
-adb shell input keyevent 4
+timeout 40 adb shell input keyevent 4
 shot 05-back "Интернет" "Wi-Fi"
-adb shell input keyevent 20 23
+timeout 40 adb shell input keyevent 20 23
 sleep 1
-adb shell input keyevent 20 20 23
+# Recreate the process at step 5. Only the test runner can borrow the
+# timezone permission. The unmodified wizard must write the actual value.
+echo "Running fresh activity from the saved city step"
+timeout 40 adb shell am instrument -w studio.varden.lab/.ZoneCheck | tee "$d/zone"
+grep -Fq 'zone=PASS' "$d/zone"
+echo "System zone $(value getprop persist.sys.timezone)"
+test "$(value getprop persist.sys.timezone)" = Europe/Samara
+test "$(value settings get global auto_time_zone)" = 0
+timeout 40 adb shell am start -W -n studio.varden.setup/.FirstRun
 shot 06-display "Экран и звук" "Телевизор"
-adb shell input keyevent 23
+timeout 40 adb shell input keyevent 23
 shot 07-finish "Всё готово" "Готово"
-# Do not call system provisioning from an unprivileged test process.
-adb shell am start -W -n studio.varden.tv/.Home
+grep -Fq 'Europe/Samara' "$d/window"
+# Negative case: no home installed. Press Finish and ensure neither state
+# changes. Android must still offer a retry on the same screen.
+timeout 40 adb shell settings put global device_provisioned 0
+timeout 40 adb shell settings put secure user_setup_complete 0
+flags 0
+timeout 40 adb shell input keyevent 23
+sleep 3
+flags 0
+shot 07a-retry "Повторить попытку" "Настройка"
+grep -Fq 'Ваши настройки сохранены' "$d/window"
+if grep -Fq 'Всё готово' "$d/window";then echo "Stale success message";exit 1;fi
+# Kill the wizard process. The saved choices and retry screen must be recoverable.
+timeout 40 adb shell am force-stop studio.varden.setup
+timeout 40 adb install --no-incremental "$d/home-aligned.apk"
+# Configure the home role once on this stock AVD with a competing launcher.
+timeout 40 adb shell cmd package set-home-activity --user 0 studio.varden.tv/.Home
+check_home
+timeout 40 adb shell am start -W -n studio.varden.setup/.FirstRun
+shot 07b-ready "Повторить попытку" "Настройка"
+flags 0
+timeout 40 adb shell input keyevent 23
 sleep 5
+flags 1
 shot 08-home "studio.varden.tv"
+timeout 40 adb shell dumpsys package studio.varden.setup | grep -A8 'disabledComponents:' | grep -F 'studio.varden.setup.FirstRun'
+echo "PASS Wizard finished and disabled itself"
 mem(){
  echo "AVD snapshot $1"
- adb shell dumpsys meminfo -s studio.varden.tv | grep -E 'TOTAL PSS|TOTAL RSS|TOTAL:' || true
+ timeout 40 adb shell dumpsys meminfo -s studio.varden.tv | grep -E 'TOTAL PSS|TOTAL RSS|TOTAL:' || true
 }
 mem home
-adb shell input keyevent 19
-sleep 1
-adb shell input keyevent 23
+focus_settings(){
+ timeout 40 adb shell input keyevent 19
+ shot "$2" "studio.varden.tv"
+ python3 tests/gear_focus.py "lab-shots/$1.png" "lab-shots/$2.png"
+ timeout 40 adb shell input keyevent 23
+}
+focus_settings 08-home 08a-focus
 shot 09-settings "Сеть и интернет"
 
 if cmp -s lab-shots/08-home.png lab-shots/09-settings.png; then
  echo "No visible settings transition"
  exit 1
 fi
-adb shell input keyevent 20
+timeout 40 adb shell input keyevent 20
 sleep 0.5
-adb shell input keyevent 23
+timeout 40 adb shell input keyevent 23
 shot 09a-pair "Подключить пульт"
-adb shell input keyevent 20 20
+timeout 40 adb shell input keyevent 20 20
 sleep 0.5
-adb shell input keyevent 23
+timeout 40 adb shell input keyevent 23
 shot 09b-shortcuts "Wink"
-adb shell input keyevent 23
+timeout 40 adb shell input keyevent 23
 shot 09c-bind "Отмена"
 # Synthetic function key. No claim about the physical remote's key codes.
-adb shell input keyevent KEYCODE_F5
+timeout 40 adb shell input keyevent KEYCODE_F5
 shot 09d-bound "Назначено"
 mem shortcut
-adb shell input keyevent 4
+timeout 40 adb shell input keyevent 4
 sleep 0.6
-adb shell input keyevent 4
+timeout 40 adb shell input keyevent 4
 sleep 0.6
-adb shell input keyevent 20
+timeout 40 adb shell input keyevent 20
 sleep 0.5
-adb shell input keyevent 23
+timeout 40 adb shell input keyevent 23
 shot 10-sound "Звуковой выход"
-adb shell input keyevent 4
+timeout 40 adb shell input keyevent 4
 sleep 0.5
-adb shell input keyevent 4
+timeout 40 adb shell input keyevent 4
 sleep 1
-adb shell input keyevent 21
+timeout 40 adb shell input keyevent 21
 sleep 0.5
-adb shell input keyevent 23
+timeout 40 adb shell input keyevent 23
 shot 11-search "Поиск фильмов и приложений"
 
-adb shell am start -W -a android.settings.SETTINGS
+timeout 40 adb shell am start -W -a android.settings.SETTINGS
 sleep 2
 mem background
-adb shell am start -W -n studio.varden.tv/.Home
+timeout 40 adb shell input keyevent 3
 sleep 2
 shot 12-resume "studio.varden.tv"
 mem resumed
+
+# Exercise the shelf and the settings transitions. Android reports host
+# software-rendered frames here, not the SoC or third-party video playback.
+timeout 40 adb shell dumpsys gfxinfo studio.varden.tv reset >/dev/null
+timeout 40 adb shell 'for pass in 1 2 3; do input keyevent 22 22 21 21; input keyevent 19 23; sleep 0.45; input keyevent 20 20 20 19 19 19; sleep 0.45; input keyevent 4; sleep 0.4; done'
+timeout 40 adb shell dumpsys gfxinfo studio.varden.tv framestats > "$d/frames"
+grep -E 'Total frames rendered|Janky frames:|percentile:' "$d/frames" | head -8 || true
+shot 13-browse "studio.varden.tv"
+# Full stop and cold relaunch of the same AVD. No startActivity or Home key
+# after start_avd. The saved shortcuts and selected zone must survive.
+oldboot=$(value settings get global boot_count)
+echo "Stopping AVD for restart"
+timeout 20 adb emu kill || true
+for attempt in $(seq 1 40);do
+ if ! kill -0 "$emu" 2>/dev/null;then break;fi
+ sleep 1
+done
+if kill -0 "$emu" 2>/dev/null;then echo "AVD did not shut down";exit 1;fi
+wait "$emu" || true
+sleep 2
+start_avd
+wait_boot
+newboot=$(value settings get global boot_count)
+echo "Boot count $oldboot -> $newboot"
+[[ "$oldboot" =~ ^[0-9]+$ && "$newboot" =~ ^[0-9]+$ && "$newboot" -gt "$oldboot" ]]
+flags 1
+check_home
+echo "System zone $(value getprop persist.sys.timezone)"
+test "$(value getprop persist.sys.timezone)" = Europe/Samara
+test "$(value settings get global auto_time_zone)" = 0
+sleep 5
+shot 14-cold "studio.varden.tv"
+focus_settings 14-cold 14a-focus
+shot 15-settings "Сеть и интернет"
+timeout 40 adb shell input keyevent 20
+sleep 0.6
+timeout 40 adb shell input keyevent 23
+shot 16-remote "Пульты и Bluetooth"
+timeout 40 adb shell input keyevent 20 20
+sleep 0.6
+timeout 40 adb shell input keyevent 23
+shot 17-saved "Назначено"
+timeout 40 adb shell input keyevent 4
+sleep 1
+timeout 40 adb shell input keyevent 20
+sleep 0.6
+timeout 40 adb shell input keyevent 23
+shot 18-probe "Проверка пульта"
+timeout 40 adb shell input keyevent KEYCODE_F5
+# Android 12 WebView can omit live-region text in the accessibility dump.
+# Inspect the actual button and caption compared to the pre-reboot binding.
+shot 19-signal "studio.varden.tv"
+python3 tests/remote_focus.py lab-shots/{09c-bind,18-probe,19-signal}.png
+echo "PASS Cold boot, zone, home, shortcut persistence and F5 recognition"
+# Do not hide a decoder failure behind passing launcher checks.
+test "$avc_ok" = 1

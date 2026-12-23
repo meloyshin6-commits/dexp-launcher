@@ -77,10 +77,11 @@ function learnShortcut(slot){
  if(prefs.keys?.[id])items.push(['Снять назначение',()=>{delete prefs.keys[id];save();shortcutsMenu(slot)},'more']);
  menu('Нажмите «'+title+'»',items,'Нажмите подсвеченную кнопку на пульте. Если Android сам открывает приложение, оставьте штатное действие.',0,false,()=>shortcutsMenu(slot),'learn',{learn:slot})
 }
+const probeHelp='Нажимайте стрелки или кнопки быстрого доступа. Для выхода нажмите ОК или Назад. Системные кнопки могут обрабатываться самим Android.';
 function probeRemote(){
  menu('Проверка пульта',[['Завершить проверку',()=>remotes(3),'back']],
-  'Нажимайте стрелки или кнопки быстрого доступа. Для выхода нажмите ОК или Назад. Системные кнопки могут обрабатываться самим Android.',
-  0,false,()=>remotes(3),'probe',{probe:'Жду нажатия'})
+  probeHelp,0,false,()=>remotes(3),'probe',{probe:'Жду нажатия'});
+ $('.drawer p').setAttribute('aria-live','polite')
 }
 function runShortcut(id){
  if(id==='usb')return tv.launch('storage');
@@ -94,7 +95,8 @@ function remoteSignal(vendor,device,keyCode,scanCode){
  const slot=shortcuts.findIndex(([id])=>prefs.keys?.[id]===signal);
  if(modal?.probe){
   modal.testSlot=slot>=0?slot:null;
-  modal.probe=(slot>=0?shortcuts[slot][1]+'  ·  ':'')+keyCode+' / '+scanCode;
+  modal.probe=slot>=0?shortcuts[slot][1]:'Без назначения';
+  $('.drawer p').textContent=modal.probe+'. Код '+keyCode+', скан-код '+scanCode+'. Для выхода нажмите ОК или Назад.';
   highlightRemote(modal);return
  }
  if(modal?.learn!=null){
@@ -108,7 +110,7 @@ function remoteSignal(vendor,device,keyCode,scanCode){
 }
 function remoteAction(k){
  if(modal?.probe&&k!=='Enter'&&k!=='Escape'){
-  if(remotePoints[k]){modal.probe=k;modal.testSlot=null;highlightRemote(modal)}
+  if(remotePoints[k]){modal.probe=k;modal.testSlot=null;$('.drawer p').textContent=probeHelp;highlightRemote(modal)}
   return true
  }
  if(k==='Settings'){settings();return true}
@@ -160,7 +162,7 @@ function hoverTV(b){
 document.addEventListener('pointermove',ev=>{
  if(ev.pointerType==='touch'||ev.buttons)return;
  const b=ev.target.closest('button');
- if(modal?.probe&&modal.probe!=='Pointer'){modal.probe='Pointer';highlightRemote(modal)}
+ if(modal?.probe&&modal.probe!=='Pointer'){modal.probe='Pointer';modal.testSlot=null;$('.drawer p').textContent=probeHelp;highlightRemote(modal)}
  if(b&&!b.classList.contains('focus'))hoverTV(b)
 },{passive:true});
 document.addEventListener('contextmenu',ev=>{ev.preventDefault();if(active)key('Escape')});

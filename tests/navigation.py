@@ -188,7 +188,9 @@ def remote_test(browser,width):
  lights([[395,289]])
  p.evaluate("remoteSignal(1,2,138,75)")
  lights([[409,670]])
- check("modal.testSlot===3&&calls.length===4")
+ check("modal.testSlot===3&&calls.length===4&&$('.drawer p').textContent.includes('USB. Код 138, скан-код 75')")
+ p.evaluate("key('Left')")
+ check("$('.drawer p').textContent===probeHelp&&modal.testSlot===null")
  p.evaluate("key('Escape');key('Up');key('Enter');key('Enter');key('Down');key('Enter')")
  check("!JSON.parse(prefsData).keys.wink")
  p.evaluate('key("Enter");pauseUI();remoteSignal(1,2,138,75)')
@@ -205,6 +207,122 @@ def remote_test(browser,width):
  p.close()
  print('PASS',width,'pair lights, pointer, wheel, arrows, 4 shortcuts, conflicts, pause and resume')
 
+def catalog_test(browser,width):
+ p=browser.new_page(viewport={"width":width,"height":int(width*9/16)},reduced_motion="reduce")
+ errors=[]
+ p.on('pageerror',lambda e: errors.append(str(e)))
+ p.route('https://art.varden.invalid/**',lambda r:r.abort())
+ p.add_init_script(MOCK)
+ p.goto((ROOT/'home/assets/index.html').as_uri())
+ p.evaluate("""()=>{
+  entries=[{name:'Иви',id:'local.ivi'},...Array.from({length:99},(_,i)=>({id:'local.'+i,name:'Студия '+i}))];
+  items={ivi:[{name:'Веб',service:'ivi',url:'https://www.ivi.ru/watch/sample',image:'https://art.invalid/ivi'}]};
+  ch=Array.from({length:100},(_,i)=>({pkg:i===0?'local.ivi':'local.'+(i%30),resume:i%11===1,
+     name:'Фильм '+i,target:'test'+i,image:'https://art.invalid/'+i}));
+  refresh()
+ }""")
+ assert p.evaluate("apps.length===100&&continued.length===9&&listFor(apps[0]).map(m=>m.name).join()==='Фильм 0,Веб'")
+ assert p.evaluate("listFor(apps[0])===listFor(apps[0])&&grouped.get('local.ivi').length===1")
+ p.evaluate("library('Иви');syncFeeds()")
+ assert p.evaluate("rows[row].items[col].target==='test0'")
+ p.evaluate("goHome();entries=[];refresh()")
+ assert p.evaluate("!continued.length&&!grouped.size&&dock[0].web&&listFor(dock[0]).length===1")
+ p.evaluate("net=false;networkChanged()")
+ assert p.evaluate("dock.length===1&&dock[0]===grid&&!listFor(grid).length")
+ assert not errors,errors
+ p.close()
+ print('PASS',width,'100 apps and 100 channel entries, ordering, resume, uninstall and offline')
+
+def focus_test(browser,width):
+ p=browser.new_page(viewport={"width":width,"height":int(width*9/16)},reduced_motion="reduce")
+ errors=[]
+ p.on('pageerror',lambda e: errors.append(str(e)))
+ p.route('https://art.varden.invalid/**',lambda r:r.abort())
+ p.add_init_script(MOCK+"net=false;entries=[{id:'one.example',name:'Приложение'}];")
+ p.goto((ROOT/'home/assets/index.html').as_uri())
+ assert p.evaluate("""()=>{
+  const changes=new MutationObserver(()=>{});
+  changes.observe(document.body,{subtree:true,childList:true});
+  const oldLogo=$('#identity').firstChild;
+  for(let i=0;i<50;i++){key('Up');key('Down')}
+  let edits=changes.takeRecords();changes.disconnect();
+  return oldLogo&&$('#identity').firstChild===oldLogo&&!edits.length&&zone==='dock'
+ }"""), "Full logo rebuild during focus changes"
+ assert p.evaluate("""()=>{
+  entries=[{name:'Иви',id:'local.ivi'}];net=true;refresh();key('Up');
+  const bar=$('#actions'),star=bar.lastChild;
+  key('Right');key('Enter');
+  const saved=star&&star===bar.lastChild&&!!star.firstChild.style.fill&&prefs.saved.length===1;
+  key('Enter');
+  if(!saved||star!==bar.lastChild||star.firstChild.style.fill||prefs.saved.length)return false;
+  key('Left');key('Enter');key('Down');
+  if(bar.childElementCount!==0||calls.at(-1)!==items.ivi[0].url)return false;
+  items.ivi[0].name='Новинка';syncFeeds();
+  if($('h1').textContent!=='Новинка')return false;
+  net=false;networkChanged();
+  return $('h1').textContent==='Иви'&&$('#identity').childElementCount===1
+ }"""), "Stale action, favorite, or metadata after feed replacement"
+ assert not errors,errors
+ p.close()
+ print('PASS',width,'100 focus changes with stable logo, bookmark add/remove and metadata refresh')
+
+def poster_test(browser,width):
+ # No provider access. Delay the real browser image request until after a
+ # state change, then release it with a small local WebP from the repository.
+ p=browser.new_page(viewport={"width":width,"height":int(width*9/16)},reduced_motion="reduce")
+ pending={}
+ errors=[]
+ p.on('pageerror',lambda e: errors.append(str(e)))
+ p.route('https://art.varden.invalid/**',lambda r:pending.update({r.request.url.split('%2F')[-1]:r}))
+ p.add_init_script(MOCK+"""entries=entries.slice(0,2);
+ const rawImage=window.Image;window.loads=0;
+ window.Image=function(){
+  const img=new rawImage();
+  img.addEventListener('load',()=>{window.loads++});
+  return img
+ };
+ prefsData=JSON.stringify({fixed:true,pins:['unit.test.0','unit.test.1']});""")
+ p.goto((ROOT/'home/assets/index.html').as_uri())
+ def wait_request(name):
+  for _ in range(160):
+   if name in pending:break
+   p.wait_for_timeout(25)
+  assert name in pending,(name,list(pending),errors)
+ def finish(name):
+  wait_request(name)
+  start=p.evaluate('window.loads')
+  pending.pop(name).fulfill(path=ROOT/'Setup/assets/intro/grid.webp',content_type='image/webp',
+                            headers={'Cache-Control':'no-store'})
+  p.wait_for_function("n=>window.loads>n",arg=start,timeout=5000)
+ # A late response from the first service cannot displace the second.
+ wait_request('1')
+ p.evaluate("key('Right')")
+ finish('2')
+ p.wait_for_function("() => document.querySelector('#scene img')?.src.endsWith('%2F2')")
+ finish('1')
+ assert p.evaluate("$('#scene').childElementCount===1&&$('#scene img').src.endsWith('%2F2')&&$('h1').textContent==='Город'")
+ # In-flight network loss should leave the installed application usable.
+ p.evaluate("items.start[0].image='https://art.invalid/3';syncFeeds()")
+ wait_request('3')
+ p.evaluate("net=false;networkChanged()")
+ finish('3')
+ assert p.evaluate("!$('#scene img')&&$('#identity').textContent==='START'&&$('h1').textContent==='START'")
+ p.evaluate("key('Enter')")
+ assert p.evaluate("calls.at(-1)==='unit.test.1'")
+ # When the network returns, retry a request interrupted by app switching.
+ p.evaluate("items.start[0].image='https://art.invalid/4';net=true;networkChanged()")
+ wait_request('4')
+ p.evaluate("pauseUI()")
+ finish('4')
+ assert p.evaluate("!$('#scene img')&&!active")
+ p.evaluate("resumeUI()")
+ finish('4')
+ p.wait_for_function("() => document.querySelector('#scene img')?.src.endsWith('%2F4')")
+ assert p.evaluate("active&&connected&&$('#scene img').naturalWidth===864&&!$('#identity').childElementCount")
+ assert not errors,errors
+ p.close()
+ print('PASS',width,'late poster, offline icon, launch without network, reconnect and interrupted poster')
+
 with sync_playwright() as pw:
  b=pw.chromium.launch(executable_path=os.getenv('CHROME','/usr/bin/chromium'),args=['--disable-gpu'])
  for w in [1280,1920]:
@@ -212,4 +330,7 @@ with sync_playwright() as pw:
   settings_test(b,w)
   studio_test(b,w)
   remote_test(b,w)
+  catalog_test(b,w)
+  focus_test(b,w)
+  poster_test(b,w)
  b.close()

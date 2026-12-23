@@ -123,7 +123,16 @@ public final class FirstRun extends Activity {
   return super.dispatchTouchEvent(event);
  }
  public void onBackPressed(){if(step==4&&(skipAccount||!online()))move(2);else if(step>0)move(step-1);else open(Settings.ACTION_SETTINGS);}
- private void move(int n){step=n;getPreferences(0).edit().putInt("step",n).apply();show();}
+ private void move(int n){
+  step=n;
+  getPreferences(0).edit().putInt("step",n).remove("finishFailure").apply();
+  show();
+ }
+ private static final int NO_HOME=1, NO_PERMISSION=2, FAILED_LAUNCH=3;
+ private void retryFinish(int reason){
+  getPreferences(0).edit().putInt("finishFailure",reason).apply();
+  show();
+ }
  private void open(String action){
   try{startActivity(new Intent(action));}
   catch(Exception e){Toast.makeText(this,"Раздел недоступен в этой сборке Android",1).show();}
@@ -159,7 +168,8 @@ public final class FirstRun extends Activity {
   return net!=null&&net.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
  }
  private void show(){
-  handler.removeCallbacks(refreshTime);city=null;handler.removeCallbacks(pair);panel.removeAllViews();panel.invalidate();stage.setBackground(new StageArt(step));art.showScene(step);
+  int failure=step==6?getPreferences(0).getInt("finishFailure",0):0;
+  handler.removeCallbacks(refreshTime);city=null;handler.removeCallbacks(pair);panel.removeAllViews();panel.invalidate();stage.setBackground(new StageArt(step));art.showScene(failure==0?step:7);
   panel.setTranslationX(unit*1.5f);panel.setAlpha(.75f);panel.animate().translationX(0).alpha(1).setDuration(230).start();
   switch(step){
    case 0:
@@ -195,8 +205,17 @@ public final class FirstRun extends Activity {
     button("Продолжить",()->move(6));button("Изображение",()->open(Settings.ACTION_DISPLAY_SETTINGS));
     button("Звук",()->open(Settings.ACTION_SOUND_SETTINGS));break;
    case 6:
-    heading("Всё готово",TimeZone.getDefault().getID()+"    ·    "+(online()?"Сеть подключена":"Без сети"));
-    button("На главный экран",this::complete);button("Вернуться к началу",()->move(0));break;
+    if(failure!=0){
+     String message=failure==NO_HOME?"Главный экран VΛRDEN недоступен. Ваши настройки сохранены.":
+         failure==NO_PERMISSION?"Система не разрешила завершить настройку. Выбранные параметры сохранены.":
+             "Не удалось открыть главный экран. Выбранные параметры сохранены.";
+     heading("Настройка прервана",message);
+     button("Повторить попытку",this::complete);
+    }else{
+     heading("Всё готово",TimeZone.getDefault().getID()+"    ·    "+(online()?"Сеть подключена":"Без сети"));
+     button("На главный экран",this::complete);
+    }
+    button("Вернуться к началу",()->move(0));break;
   }
  }
  private void samara(){
@@ -211,15 +230,46 @@ public final class FirstRun extends Activity {
    TimeZone.setDefault(null);move(5);
   }catch(Exception ex){open(Settings.ACTION_DATE_SETTINGS);}
  }
+ private boolean handingOff;
  private void complete(){
-  Intent home=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setClassName("studio.varden.tv","studio.varden.tv.Home");
+  if(handingOff||isFinishing())return;
+  Intent home=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+      .setClassName("studio.varden.tv","studio.varden.tv.Home")
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+  PackageManager pm=getPackageManager();
+  if(home.resolveActivityInfo(pm,0)==null){
+   retryFinish(NO_HOME);
+   return;
+  }
+  if(checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS")!=PackageManager.PERMISSION_GRANTED){
+   retryFinish(NO_PERMISSION);
+   return;
+  }
+  handingOff=true;
+  ContentResolver cr=getContentResolver();
+  final String device=Settings.Global.DEVICE_PROVISIONED,user="user_setup_complete";
+  String oldDevice=Settings.Global.getString(cr,device),oldUser=Settings.Secure.getString(cr,user);
+  boolean deviceChanged=false,userChanged=false;
   try{
-   getPackageManager().getActivityInfo(home.getComponent(),0);
-   if(!Settings.Global.putInt(getContentResolver(),Settings.Global.DEVICE_PROVISIONED,1)||
-      !Settings.Secure.putInt(getContentResolver(),"user_setup_complete",1))throw new SecurityException();
+   if(!"1".equals(oldUser)){
+    if(!Settings.Secure.putInt(cr,user,1))throw new SecurityException();
+    userChanged=true;
+   }
+   if(!"1".equals(oldDevice)){
+    if(!Settings.Global.putInt(cr,device,1))throw new SecurityException();
+    deviceChanged=true;
+   }
    startActivity(home);
-   getPackageManager().setComponentEnabledSetting(getComponentName(),PackageManager.COMPONENT_ENABLED_STATE_DISABLED,PackageManager.DONT_KILL_APP);
+   pm.setComponentEnabledSetting(getComponentName(),PackageManager.COMPONENT_ENABLED_STATE_DISABLED,PackageManager.DONT_KILL_APP);
+   getPreferences(0).edit().remove("finishFailure").apply();
    finish();
-  }catch(Exception ex){Toast.makeText(this,"Проверьте системные разрешения и установку VΛRDEN TV",1).show();}
+  }catch(RuntimeException failure){
+   // Roll back our own writes if an immediate failure leaves the wizard active.
+   // A later process crash is a different case and cannot be fixed here.
+   if(deviceChanged)try{Settings.Global.putString(cr,device,oldDevice);}catch(RuntimeException ignored){}
+   if(userChanged)try{Settings.Secure.putString(cr,user,oldUser);}catch(RuntimeException ignored){}
+   handingOff=false;
+   retryFinish(FAILED_LAUNCH);
+  }
  }
 }
