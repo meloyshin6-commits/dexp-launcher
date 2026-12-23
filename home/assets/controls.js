@@ -75,14 +75,12 @@ function learnShortcut(slot){
  const [id,title]=shortcuts[slot];
  let items=[['Отмена',()=>shortcutsMenu(slot),'back']];
  if(prefs.keys?.[id])items.push(['Снять назначение',()=>{delete prefs.keys[id];save();shortcutsMenu(slot)},'more']);
- menu('Нажмите «'+title+'»',items,'Нажмите подсвеченную кнопку на пульте. Если Android сам открывает приложение, оставьте штатное действие.',0,false,()=>shortcutsMenu(slot),'learn');
- modal.learn=slot
+ menu('Нажмите «'+title+'»',items,'Нажмите подсвеченную кнопку на пульте. Если Android сам открывает приложение, оставьте штатное действие.',0,false,()=>shortcutsMenu(slot),'learn',{learn:slot})
 }
 function probeRemote(){
  menu('Проверка пульта',[['Завершить проверку',()=>remotes(3),'back']],
   'Нажимайте стрелки или кнопки быстрого доступа. Для выхода нажмите ОК или Назад. Системные кнопки могут обрабатываться самим Android.',
-  0,false,()=>remotes(3),'probe');
- modal.probe='Жду нажатия'
+  0,false,()=>remotes(3),'probe',{probe:'Жду нажатия'})
 }
 function runShortcut(id){
  if(id==='usb')return tv.launch('storage');

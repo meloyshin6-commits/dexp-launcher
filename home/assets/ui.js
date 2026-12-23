@@ -286,16 +286,30 @@ function showPanel(s,title){
  s.tabIndex=-1;s.setAttribute('role','dialog');s.setAttribute('aria-modal','true');s.setAttribute('aria-label',title);
  $('#layer').appendChild(s);s.focus()
 }
-function menu(label,items,hint='',pos=0,wide=false,back=null,panel=null){
- closeMenu();if(!items.length){note('Список пока пуст');return}
- modal={label,items,hint,pos,wide,back,panel};let s=el('section',wide?'wide':'drawer');
+function changePanel(fn){
+ // A synchronous change between two pages using the same remote should
+ // preserve the image element and its decoded texture, even with no network.
+ const prev=modal;
+ if(prev?.artName!=='remote')closeMenu();
+ try{if(fn)fn()}finally{if(prev&&modal===prev)closeMenu()}
+}
+function menu(label,items,hint='',pos=0,wide=false,back=null,panel=null,state={}){
+ if(!items.length){closeMenu();note('Список пока пуст');return}
+ const next={label,items,hint,pos,wide,back,panel,...state};
+ const list=panels[panel];
+ if(modal?.artName==='remote'&&list&&(list[pos]||list[0])==='remote'){
+  clearTimeout(previewTask);clearTimeout(dialTimer);
+  for(const key of ['artName','image','caption','showcase','lights'])next[key]=modal[key];
+  $('#layer section')?.remove()
+ }else closeMenu();
+ modal=next;let s=el('section',wide?'wide':'drawer');
  if(!wide)s.appendChild(el('h3','','VΛRDEN   /   TV'));s.appendChild(el('h2','',label));
  let start=wide?Math.floor(pos/18)*18:0;
  items.slice(start,start+18).forEach(([name,fn,glyph,value],i)=>{let b=wide?tile(name):el('button');
  if(!wide){
   b.innerHTML=icon(glyph||'more');b.appendChild(el('strong','',name));if(value)b.appendChild(el('span','',value));
   let arrow=el('div');arrow.innerHTML=icon('back');arrow.firstChild.setAttribute('class','arrow');b.appendChild(arrow)
- }b.onclick=()=>{closeMenu();fn()};focus(b,i+start===pos);s.appendChild(b)});
+ }b.onclick=()=>changePanel(fn);focus(b,i+start===pos);s.appendChild(b)});
  if(wide&&items.length>18)hint+='     ·     '+(1+Math.floor(pos/18))+' / '+Math.ceil(items.length/18);if(hint)s.appendChild(el('p','',hint));showPanel(s,label);previewScene()
 }
 function pin(a){
@@ -435,7 +449,7 @@ function key(k){
  if(modal&&modal.search)return searchKey(k);
  if(modal){
   let {label,items,hint,pos,wide}=modal;
-  if(k==='Escape'){let back=modal.back;closeMenu();return back&&back()}
+  if(k==='Escape')return changePanel(modal.back);
   if(k==='Enter'){$('section .focus').click();return}
   if(k==='Menu'&&wide){let a=items[pos][0];closeMenu();return a.id==='settings'?settings():options(a)}
   let n=wide?6:1,step=({Left:-1,Right:1,Up:-n,Down:n})[k]||0;
