@@ -106,7 +106,9 @@ def studio_test(browser,width):
  p.goto((ROOT/'home/assets/index.html').as_uri())
  p.evaluate("settings()")
  def check_art(name):
-  p.wait_for_function("name=>modal.artName===name && modal.image.naturalWidth===864",arg=name,timeout=6500)
+  # The app sets data-art after onload. Wait for the DOM without injecting eval.
+  p.locator(f'.showcase[data-art="{name}"] img').wait_for(state="attached",timeout=6500)
+  assert p.evaluate("modal.image.naturalWidth===864")
   assert p.evaluate("document.querySelectorAll('.showcase img').length===1")
   assert p.evaluate("""() => {
    let a=modal.image.getBoundingClientRect(),b=document.querySelector('.drawer').getBoundingClientRect();
