@@ -46,16 +46,23 @@ done
 unset CI_SIGN
 timeout 240 adb wait-for-device
 timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2;done'
-# -change-locale launches a second framework after the first boot. The
-# initial boot_completed alone is too early for stable input commands.
-for round in $(seq 1 80);do
+# -change-locale schedules an asynchronous stop/start after the first
+# boot. Wait out the stop and require stable services in the new session.
+for round in $(seq 1 50);do
  if grep -Fq 'Restarting framework.' "$d/emu.log"; then break; fi
  sleep 2
 done
-sleep 10
+sleep 48
 timeout 240 adb wait-for-device
-timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1 && adb shell service check input | grep -q "input: found" && adb shell pm path android | grep -q "package:"; do sleep 2;done'
-sleep 7
+for round in $(seq 1 50);do
+ if adb shell getprop sys.boot_completed | grep -q 1 &&
+    adb shell pm path android | grep -q 'package:' &&
+    adb shell input keyevent 82;then
+    break
+ fi
+ sleep 3
+done
+sleep 5
 adb shell input keyevent 82
 adb shell settings put global auto_time_zone 0
 adb shell cmd alarm set-timezone Europe/Samara || true
@@ -63,7 +70,7 @@ adb shell getprop persist.sys.timezone
 adb shell getprop persist.sys.locale
 adb shell svc wifi disable
 adb shell svc data disable
-adb install "$d/Setup-aligned.apk"
+adb install --no-incremental "$d/Setup-aligned.apk"
 shot(){
  sleep 1
  for attempt in 1 2 3;do
