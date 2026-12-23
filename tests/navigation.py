@@ -288,17 +288,24 @@ def poster_test(browser,width):
    if name in pending:break
    p.wait_for_timeout(25)
   assert name in pending,(name,list(pending),errors)
+ def wait_loaded(previous):
+  # Let Playwright poll from the host. A browser-side wait_for_function
+  # predicate can require eval on its second animation frame under CSP.
+  for _ in range(160):
+   if p.evaluate('window.loads')>previous:return
+   p.wait_for_timeout(25)
+  raise AssertionError((previous,p.evaluate("[window.loads,current,active,connected]"),errors))
  def finish(name):
   wait_request(name)
   start=p.evaluate('window.loads')
   pending.pop(name).fulfill(path=ROOT/'Setup/assets/intro/grid.webp',content_type='image/webp',
                             headers={'Cache-Control':'no-store'})
-  p.wait_for_function("n=>window.loads>n",arg=start,timeout=5000)
+  wait_loaded(start)
  # A late response from the first service cannot displace the second.
  wait_request('1')
  p.evaluate("key('Right')")
  finish('2')
- p.wait_for_function("() => document.querySelector('#scene img')?.src.endsWith('%2F2')")
+ p.locator('#scene img[src$="%2F2"]').wait_for(state="visible",timeout=5000)
  finish('1')
  assert p.evaluate("$('#scene').childElementCount===1&&$('#scene img').src.endsWith('%2F2')&&$('h1').textContent==='Город'")
  # In-flight network loss should leave the installed application usable.
@@ -323,7 +330,8 @@ def poster_test(browser,width):
  p.route('https://art.varden.invalid/**',lambda r:r.fulfill(
       path=ROOT/'Setup/assets/intro/grid.webp',content_type='image/webp'))
  p.evaluate("resumeUI()")
- p.wait_for_function("n=>window.loads>n&&document.querySelector('#scene img')?.src.endsWith('%2F4')",arg=count,timeout=5000)
+ wait_loaded(count)
+ p.locator('#scene img[src$="%2F4"]').wait_for(state="visible",timeout=5000)
  assert p.evaluate("active&&connected&&$('#scene img').naturalWidth===864&&!$('#identity').childElementCount")
  assert not errors,errors
  p.close()

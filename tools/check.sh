@@ -3,7 +3,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 SDK=${ANDROID_HOME:?Set ANDROID_HOME}
 B=${BUILD_TOOLS:-$SDK/build-tools/35.0.0}
-J=${ANDROID_JAR:-$SDK/platforms/android-35/android.jar}
+J=${ANDROID_JAR:-$SDK/platforms/android-31/android.jar}
+if [ ! -f "$J" ] && [ "${GITHUB_ACTIONS:-}" = true ];then
+ "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-31"
+fi
+test -f "$J"
+echo "Compiling against $J"
+
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 node --check home/assets/ui.js
@@ -12,12 +18,16 @@ python3 -m py_compile studio/render.py
 mkdir "$d/host"
 javac -encoding UTF-8 -d "$d/host" ota/src/studio/varden/ota/RollbackGate.java tests/GateTest.java
 java -cp "$d/host" GateTest
+mkdir "$d/gate"
+javac -encoding UTF-8 -source 8 -target 8 -proc:none -bootclasspath "$J:$B/core-lambda-stubs.jar" -d "$d/gate" ota/src/studio/varden/ota/RollbackGate.java
 for m in home Setup;do
  args=()
  if [ -d "$m/res" ];then "$B/aapt2" compile --dir "$m/res" -o "$d/$m.zip";args+=("$d/$m.zip");fi
  if [ -d "$m/assets" ];then args+=(-A "$m/assets");fi
  if [ "$m" = home ];then args+=(-A Setup/assets);fi
  "$B/aapt2" link -I "$J" --manifest "$m/AndroidManifest.xml" "${args[@]}" -o "$d/$m.pkg"
+ "$B/aapt2" dump badging "$d/$m.pkg" > "$d/$m.badging"
+ grep -F "targetSdkVersion:'31'" "$d/$m.badging"
  # Both modules must include the same nine lossily compressed RGBA hero renders.
  for scene in remote globe wifi account clock display done grid gear;do
    unzip -p "$d/$m.pkg" "assets/intro/$scene.webp" | cmp - "Setup/assets/intro/$scene.webp"

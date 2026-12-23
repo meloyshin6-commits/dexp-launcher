@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="studio.varden.setup" android:versionCode="8" android:versionName="0.8.0-dev">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="studio.varden.setup" android:versionCode="9" android:versionName="0.9.0-dev">
  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="31"/>
  <uses-permission android:name="android.permission.SET_TIME_ZONE"/>
  <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"/>

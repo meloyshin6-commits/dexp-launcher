@@ -4,7 +4,7 @@ android_app {
     srcs: ["home/src/**/*.java"],
     resource_dirs: ["home/res"],
     asset_dirs: ["home/assets", "Setup/assets"],
-    sdk_version: "current",
+    sdk_version: "31",
     min_sdk_version: "26",
     product_specific: true,
     optimize: { enabled: false },
@@ -14,7 +14,7 @@ android_app {
     manifest: "Setup/AndroidManifest.xml",
     asset_dirs: ["Setup/assets"],
     srcs: ["Setup/src/**/*.java"],
-    sdk_version: "current",
+    sdk_version: "31",
     min_sdk_version: "26",
     certificate: "platform",
     product_specific: true,
@@ -25,7 +25,7 @@ android_app {
 java_library {
     name: "VardenRollbackGate",
     srcs: ["ota/src/**/*.java"],
-    sdk_version: "current",
+    sdk_version: "31",
     min_sdk_version: "26",
     installable: false,
 }

@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
 image='system-images;android-31;default;x86_64'
-sdkmanager 'platforms;android-35' 'build-tools;35.0.0' emulator platform-tools "$image"
+sdkmanager 'platforms;android-31' 'build-tools;35.0.0' emulator platform-tools "$image"
 d=$(mktemp -d)
 mkdir -p lab-shots
 export ANDROID_AVD_HOME="$d/avd" ANDROID_SERIAL=emulator-5554
@@ -46,7 +46,7 @@ clean_lab(){
 }
 trap clean_lab EXIT
 B=$ANDROID_HOME/build-tools/35.0.0
-J=$ANDROID_HOME/platforms/android-35/android.jar
+J=$ANDROID_HOME/platforms/android-31/android.jar
 export CI_SIGN=$(openssl rand -hex 18)
 keytool -genkeypair -keystore "$d/lab.p12" -storepass:env CI_SIGN -alias temporary -keyalg RSA -keysize 2048 -validity 2 -dname CN=Ephemeral
 mkdir -p "$d/tests" "$d/streams"
@@ -84,6 +84,24 @@ wait_boot(){
  timeout 40 adb emu avd name | tr -d '\r' | grep -Fx varden-ci
  sleep 2
  timeout 40 adb shell wm dismiss-keyguard
+}
+cold_boot(){
+ local oldboot newboot attempt
+ oldboot=$(value settings get global boot_count)
+ echo "Stopping AVD for restart"
+ timeout 20 adb emu kill || true
+ for attempt in $(seq 1 40);do
+  if ! kill -0 "$emu" 2>/dev/null;then break;fi
+  sleep 1
+ done
+ if kill -0 "$emu" 2>/dev/null;then echo "AVD did not shut down";exit 1;fi
+ wait "$emu" || true
+ sleep 2
+ start_avd
+ wait_boot
+ newboot=$(value settings get global boot_count)
+ echo "Boot count $oldboot -> $newboot"
+ [[ "$oldboot" =~ ^[0-9]+$ && "$newboot" =~ ^[0-9]+$ && "$newboot" -gt "$oldboot" ]]
 }
 flags(){
  local device user
@@ -135,9 +153,19 @@ cat "$d/stream.log"
 avc_ok=0
 if grep -Fq 'PASS 135 ordered frames' "$d/stream.log";then avc_ok=1;fi
 timeout 40 adb shell am force-stop studio.varden.lab
-timeout 40 adb shell am start -W -n studio.varden.setup/.FirstRun
+# A stock AVD retains Launcher3. Assign the wizard as the initial HOME,
+# but do not launch it explicitly. The boot itself must bring up step 1.
+timeout 40 adb shell cmd package set-home-activity --user 0 studio.varden.setup/.FirstRun
+value cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | grep -F studio.varden.setup/.FirstRun
+timeout 40 adb shell settings put global device_provisioned 0
+timeout 40 adb shell settings put secure user_setup_complete 0
+flags 0
+sleep 2
+cold_boot
 timeout 40 adb shell input keyevent 19
+flags 0
 shot 01-remote "Пульт работает" "Пульт"
+echo "PASS Wizard visible after cold boot without an activity start"
 timeout 40 adb shell input keyevent 23
 shot 02-locale "Язык и регион" "Глобус"
 timeout 40 adb shell input keyevent 23
@@ -170,8 +198,6 @@ shot 07-finish "Всё готово" "Готово"
 grep -Fq 'Europe/Samara' "$d/window"
 # Negative case: no home installed. Press Finish and ensure neither state
 # changes. Android must still offer a retry on the same screen.
-timeout 40 adb shell settings put global device_provisioned 0
-timeout 40 adb shell settings put secure user_setup_complete 0
 flags 0
 timeout 40 adb shell input keyevent 23
 sleep 3
@@ -260,21 +286,7 @@ grep -E 'Total frames rendered|Janky frames:|percentile:' "$d/frames" | head -8 
 shot 13-browse "studio.varden.tv"
 # Full stop and cold relaunch of the same AVD. No startActivity or Home key
 # after start_avd. The saved shortcuts and selected zone must survive.
-oldboot=$(value settings get global boot_count)
-echo "Stopping AVD for restart"
-timeout 20 adb emu kill || true
-for attempt in $(seq 1 40);do
- if ! kill -0 "$emu" 2>/dev/null;then break;fi
- sleep 1
-done
-if kill -0 "$emu" 2>/dev/null;then echo "AVD did not shut down";exit 1;fi
-wait "$emu" || true
-sleep 2
-start_avd
-wait_boot
-newboot=$(value settings get global boot_count)
-echo "Boot count $oldboot -> $newboot"
-[[ "$oldboot" =~ ^[0-9]+$ && "$newboot" =~ ^[0-9]+$ && "$newboot" -gt "$oldboot" ]]
+cold_boot
 flags 1
 check_home
 echo "System zone $(value getprop persist.sys.timezone)"

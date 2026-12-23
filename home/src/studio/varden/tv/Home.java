@@ -305,13 +305,18 @@ public class Home extends Activity {
  protected void onNewIntent(Intent i){super.onNewIntent(i);js("goHome()");}
  // Only non-text hardware shortcuts can be learned. Leave power, Home, audio,
  // media sessions, microphone, system pairing and mouse mode to the platform.
+ // Android 13 named these key codes publicly. Some TV firmware sends
+ // the same numeric events to Android 12. Do not depend on API 33 fields.
+ private static final int VIDEO_APP_FIRST=289, VIDEO_APP_LAST=296;
+ private static final int FEATURED_APP_FIRST=297, FEATURED_APP_LAST=300;
+ private static final int DEMO_APP_FIRST=301, DEMO_APP_LAST=304;
  static boolean shortcut(KeyEvent e){
   int k=e.getKeyCode();
   if((k>=KeyEvent.KEYCODE_F1&&k<=KeyEvent.KEYCODE_F12)||
      (k>=KeyEvent.KEYCODE_PROG_RED&&k<=KeyEvent.KEYCODE_PROG_BLUE)||
-     (k>=KeyEvent.KEYCODE_VIDEO_APP_1&&k<=KeyEvent.KEYCODE_VIDEO_APP_8)||
-     (k>=KeyEvent.KEYCODE_FEATURED_APP_1&&k<=KeyEvent.KEYCODE_FEATURED_APP_4)||
-     (k>=KeyEvent.KEYCODE_DEMO_APP_1&&k<=KeyEvent.KEYCODE_DEMO_APP_4))return true;
+     (k>=VIDEO_APP_FIRST&&k<=VIDEO_APP_LAST)||
+     (k>=FEATURED_APP_FIRST&&k<=FEATURED_APP_LAST)||
+     (k>=DEMO_APP_FIRST&&k<=DEMO_APP_LAST))return true;
   InputDevice d=e.getDevice();
   return k==KeyEvent.KEYCODE_UNKNOWN&&e.getScanCode()>0&&d!=null&&
     d.getKeyboardType()!=InputDevice.KEYBOARD_TYPE_ALPHABETIC&&!d.isVirtual();

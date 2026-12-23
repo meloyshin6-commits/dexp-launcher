@@ -382,7 +382,7 @@ function settings(pos=0,fromStatus=false){
  ['Дата, время и язык',timePanel,'clock',$('#time').textContent],
  ['Система',systemPanel,'gear',sys.name],
  ['Все настройки Android',()=>tv.launch('settings'),'more']
- ],'VΛRDEN TV   ·   0.8   /   Разработка',Number.isInteger(pos)?pos:0,false,null,'settings')
+ ],'VΛRDEN TV   ·   0.9   /   Разработка',Number.isInteger(pos)?pos:0,false,null,'settings')
 }
 function av(){menu('Экран и звук',[
  ['Изображение',()=>tv.launch('screen'),'tv'],['Звуковой выход',()=>tv.launch('sound'),'audio'],
