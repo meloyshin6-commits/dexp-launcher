@@ -35,6 +35,7 @@ for m in home Setup;do
  args=()
  if [ -d "$m/res" ];then "$B/aapt2" compile --dir "$m/res" -o "$d/$m.zip";args+=("$d/$m.zip");fi
  if [ -d "$m/assets" ];then args+=(-A "$m/assets");fi
+ if [ "$m" = home ];then args+=(-A Setup/assets);fi
  "$B/aapt2" link -I "$J" --manifest "$m/AndroidManifest.xml" "${args[@]}" -o "$d/$m.apk"
  mkdir "$d/$m"
  javac -encoding UTF-8 -source 8 -target 8 -proc:none -bootclasspath "$J:$B/core-lambda-stubs.jar" -d "$d/$m" $(find "$m/src" -name '*.java')
@@ -62,7 +63,7 @@ shot(){
    sleep 0.6
    adb exec-out screencap -p > "lab-shots/$1.png"
    test -s "lab-shots/$1.png"
-   if grep -Fq "$2" "$d/window";then echo "OK $1";return 0;fi
+   if grep -Fq "$2" "$d/window" && { [ -z "${3:-}" ] || grep -Fq "content-desc=\"$3\"" "$d/window"; };then echo "OK $1";return 0;fi
    grep -Eo '(text|content-desc)="[^"]+"' "$d/window" | head -c 460 || true
    sleep 1
  done
@@ -72,21 +73,28 @@ shot(){
 }
 adb shell am start -W -n studio.varden.setup/.FirstRun
 adb shell input keyevent 19
-shot 01-remote "Пульт работает"
+shot 01-remote "Пульт работает" "Пульт"
 adb shell input keyevent 23
-shot 02-locale "Язык и регион"
+shot 02-locale "Язык и регион" "Глобус"
 adb shell input keyevent 23
-shot 03-network "Интернет"
+shot 03-network "Интернет" "Wi-Fi"
+if grep -Fq 'Войти в Google позже' "$d/window";then
+ # A validated network exposes the Google step. Do not start account sign-in.
+ adb shell input keyevent 23
+ shot 03b-google "Аккаунт Google" "Профиль"
+ adb shell input keyevent 4
+ shot 03c-network "Интернет" "Wi-Fi"
+fi
 adb shell input keyevent 20 23
-shot 04-zone "Самара"
+shot 04-zone "Самара" "Часы"
 adb shell input keyevent 4
-shot 05-back "Интернет"
+shot 05-back "Интернет" "Wi-Fi"
 adb shell input keyevent 20 23
 sleep 1
 adb shell input keyevent 20 20 23
-shot 06-display "Экран и звук"
+shot 06-display "Экран и звук" "Телевизор"
 adb shell input keyevent 23
-shot 07-finish "Всё готово"
+shot 07-finish "Всё готово" "Готово"
 # Do not call system provisioning from an unprivileged test process.
 adb shell am start -W -n studio.varden.tv/.Home
 sleep 5

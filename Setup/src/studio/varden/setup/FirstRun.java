@@ -15,6 +15,7 @@ import java.util.TimeZone;
 public final class FirstRun extends Activity {
  private int step,unit;
  private FrameLayout stage;
+ private Illustration art;
  private boolean skipAccount;
  private LinearLayout panel;
  private boolean active;
@@ -45,6 +46,17 @@ public final class FirstRun extends Activity {
  }
 
  private final Handler handler=new Handler(Looper.getMainLooper());
+ private Button city;
+ private final Runnable refreshTime=new Runnable(){
+  public void run(){
+   if(!active||step!=4||city==null)return;
+   java.text.SimpleDateFormat localClock=new java.text.SimpleDateFormat("HH:mm",java.util.Locale.ROOT);
+   localClock.setTimeZone(TimeZone.getTimeZone("Europe/Samara"));
+   long now=System.currentTimeMillis();
+   city.setText("Самара  ·  UTC+4     "+localClock.format(new java.util.Date(now)));
+   handler.postDelayed(this,60005-now%60000);
+  }
+ };
  private final Runnable pair=()->{
   if(active&&step==0&&!getPreferences(0).getBoolean("pairPrompt",false)){
    getPreferences(0).edit().putBoolean("pairPrompt",true).apply();
@@ -53,16 +65,23 @@ public final class FirstRun extends Activity {
  };
  protected void onCreate(Bundle state){
   super.onCreate(state);
-  unit=Math.max(1,getResources().getDisplayMetrics().widthPixels/100);
+  int width=getResources().getDisplayMetrics().widthPixels;
+  unit=Math.max(1,Math.round(width/100f));
   step=getPreferences(0).getInt("step",0);
   panel=new LinearLayout(this);panel.setOrientation(1);panel.setGravity(Gravity.CENTER_VERTICAL);
   panel.setPadding(unit*7,unit*2,unit*45,0);
-  stage=new FrameLayout(this);stage.addView(panel);setContentView(stage);
+  stage=new FrameLayout(this);
+  art=new Illustration(this);
+  int side=Math.round(width*.412f);
+  FrameLayout.LayoutParams image=new FrameLayout.LayoutParams(side,side,Gravity.CENTER_VERTICAL|Gravity.LEFT);
+  image.leftMargin=Math.round(width*.534f);image.bottomMargin=Math.round(width*.014f);
+  stage.addView(art,image);stage.addView(panel);setContentView(stage);
   skipAccount=getPreferences(0).getBoolean("skipAccount",false);
   getWindow().getDecorView().setSystemUiVisibility(5894);
  }
+ protected void onDestroy(){handler.removeCallbacks(refreshTime);handler.removeCallbacks(pair);art.dispose();super.onDestroy();}
  protected void onResume(){super.onResume();active=true;show();}
- protected void onPause(){active=false;handler.removeCallbacks(pair);super.onPause();}
+ protected void onPause(){active=false;handler.removeCallbacks(refreshTime);handler.removeCallbacks(pair);super.onPause();}
  public boolean dispatchKeyEvent(KeyEvent event){
   if(event.getAction()==KeyEvent.ACTION_DOWN)handler.removeCallbacks(pair);
   return super.dispatchKeyEvent(event);
@@ -75,18 +94,24 @@ public final class FirstRun extends Activity {
  }
  private void text(String value,float size,int color){
   TextView t=new TextView(this);t.setText(value);t.setTextSize(0,size*unit);t.setTextColor(color);
+  if(size>3){t.setLetterSpacing(-.026f);t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));}
   t.setPadding(0,0,0,unit*2);panel.addView(t);
  }
  private void paint(Button b,boolean focus){
-  GradientDrawable bg=new GradientDrawable();bg.setCornerRadius(1.4f*unit);
-  bg.setColor(focus?Color.WHITE:0x21ffffff);b.setTextColor(focus?0xff172549:Color.WHITE);
+  int[] colors=focus?new int[]{0xffffffff,0xfff0f7ff,0xffd5e6ff}
+                     :new int[]{0x3ba9caff,0x2093b2e8,0x258ba2db};
+  GradientDrawable bg=new GradientDrawable(GradientDrawable.Orientation.TL_BR,colors);
+  bg.setCornerRadius(1.45f*unit);
+  bg.setStroke(Math.max(1,unit/11),focus?0xffffffff:0x38d4e5ff);
+  b.setTextColor(focus?0xff101c37:0xfff4f8ff);
+  b.setElevation(focus?unit*.66f:0);
   b.setBackground(bg);b.animate().scaleX(focus?1.035f:1).scaleY(focus?1.035f:1).setDuration(135).start();
  }
- private void button(String label,Runnable action){
-  Button b=new Button(this);b.setFocusable(true);b.setFocusableInTouchMode(true);b.setAllCaps(false);b.setText(label);b.setTextSize(0,1.45f*unit);
+ private Button button(String label,Runnable action){
+  Button b=new Button(this);b.setStateListAnimator(null);b.setFocusable(true);b.setFocusableInTouchMode(true);b.setAllCaps(false);b.setText(label);b.setTextSize(0,1.45f*unit);
   LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(unit*35,(int)(unit*4.5));params.bottomMargin=unit;
   b.setOnClickListener(v->action.run());b.setOnFocusChangeListener((v,f)->paint(b,f));paint(b,false);
-  panel.addView(b,params);if(panel.getChildCount()==3)b.requestFocus();
+  panel.addView(b,params);if(panel.getChildCount()==3)b.requestFocus();return b;
  }
  private void heading(String title,String detail){
   
@@ -98,7 +123,7 @@ public final class FirstRun extends Activity {
   return net!=null&&net.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
  }
  private void show(){
-  handler.removeCallbacks(pair);panel.removeAllViews();panel.invalidate();stage.setBackground(new StageArt(step));
+  handler.removeCallbacks(refreshTime);city=null;handler.removeCallbacks(pair);panel.removeAllViews();panel.invalidate();stage.setBackground(new StageArt(step));art.showScene(step);
   panel.setTranslationX(unit*1.5f);panel.setAlpha(.75f);panel.animate().translationX(0).alpha(1).setDuration(230).start();
   switch(step){
    case 0:
@@ -125,9 +150,7 @@ public final class FirstRun extends Activity {
     button("Пропустить",()->move(4));break;
    case 4:
     heading("Часовой пояс","Часовой пояс устройства · "+TimeZone.getDefault().getID());
-    java.text.SimpleDateFormat localClock=new java.text.SimpleDateFormat("HH:mm",java.util.Locale.ROOT);
-    localClock.setTimeZone(TimeZone.getTimeZone("Europe/Samara"));
-    button("Самара  ·  UTC+4     "+localClock.format(new java.util.Date()),this::samara);
+    city=button("Самара  ·  UTC+4",this::samara);refreshTime.run();
     button("Другой город и время",()->open(Settings.ACTION_DATE_SETTINGS));
     button("Оставить системную зону",()->move(5));break;
    case 5:

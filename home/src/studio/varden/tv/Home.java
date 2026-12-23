@@ -78,6 +78,11 @@ public class Home extends Activity {
     public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest r){
      String u=r.getUrl().toString(),prefix="https://art.varden.invalid/";
      if(u.startsWith(prefix))return feeds.art(u.substring(prefix.length()));
+     if(u.matches("https://tv[.]varden[.]invalid/intro/(remote|globe|wifi|account|clock|display|gear|grid)[.]webp")){
+      try{
+       return new WebResourceResponse("image/webp",null,getAssets().open("intro/"+r.getUrl().getLastPathSegment()));
+      }catch(java.io.IOException ignored){return new WebResourceResponse("text/plain","UTF-8",null);}
+     }
      if(u.matches("https://tv[.]varden[.]invalid/(index[.]html|ui[.]css|ui[.]js)")){
       try{
        String path=r.getUrl().getLastPathSegment();

@@ -159,3 +159,53 @@ aside button{margin:.86vw 0}
 #identity .tile.appicon:after{display:none}
 /* A focusable modal root keeps Android WebView accessibility anchored to the active panel. */
 #layer section:focus{outline:none}
+
+/* Material highlights are painted once. No fullscreen backdrop sampling. */
+#layer.studio{
+ background:radial-gradient(ellipse at 29% 35%,#263e76 0%,#131f40 37%,#080e20 71%,#050917 100%);
+}
+.showcase{
+ position:absolute;inset:0 auto 0 0;left:0;top:0;width:56.8vw;height:100%;
+ display:flex;align-items:center;justify-content:center;flex-direction:column;
+ pointer-events:none;--light:#4778d999
+}
+.showcase[data-art="wifi"],.showcase[data-art="globe"]{--light:#1daddf64}
+.showcase[data-art="display"],.showcase[data-art="account"]{--light:#8456f191}
+.showcase[data-art="grid"]{--light:#945be979}
+.showcase:before{
+ content:"";position:absolute;top:0;left:0;width:100%;height:100%;
+ background:radial-gradient(ellipse at 47% 42%,var(--light),transparent 66%),
+ radial-gradient(ellipse 29% 4.5% at 50% 77%,#02081677,transparent)
+}
+.showcase img,.showcase .hands{
+ position:absolute;top:10%;width:37.5vw;height:37.5vw;max-height:68%;object-fit:contain;
+ animation:illuminate .29s cubic-bezier(.15,.83,.26,1) both
+}
+@keyframes illuminate{from{transform:translateY(.91vw);opacity:0}}
+.showcase .caption{
+ position:absolute;top:81%;font-size:2.48vw;letter-spacing:-.032em;
+ font-weight:600;line-height:1.15;text-align:center;max-width:96%
+}
+#layer .drawer,#layer .finder{
+ background:radial-gradient(ellipse at 2% 0%,#5495dd28,transparent 58%),
+ linear-gradient(138deg,#334362f5 0%,#1d2b45f8 33%,#131d35fc 69%,#161d36fb);
+ box-shadow:inset 0 .11vw .06vw #eaf5ff48,inset .07vw 0 .04vw #acdeff32,
+ inset 0 0 0 1px #e6ecff22,0 1.8vw 4.5vw #01041169
+}
+.drawer button{
+ background:linear-gradient(167deg,#daedff1c,#daedff0d);
+ box-shadow:inset 0 1px #eff4ff13,inset 0 -1px #05091a2d;
+ transition:transform .16s ease-out
+}
+.drawer button.focus,#find.focus,#gear.focus,#actions button.focus{
+ background:linear-gradient(160deg,#fff 5%,#f2f8ff 53%,#dceaff);
+ box-shadow:inset 0 .1vw #fff,0 .35vw 1.2vw #060c2754,0 0 0 1px #fff9
+}
+.tile:before{
+ pointer-events:none;box-shadow:inset 0 .1vw .08vw #fff4,inset 0 -.16vw .25vw #00113435;
+ background:linear-gradient(151deg,#ffffff35 0%,#ffffff0d 32%,transparent 54%,#12112414)
+}
+#find:not(.focus),#gear:not(.focus),#actions button:not(.focus),#notice{
+ background:linear-gradient(155deg,#acccf052,#141d33ba 82%);
+ box-shadow:inset 0 .11vw .1vw #f2faff47,inset 0 0 0 1px #deeaff36,0 .29vw .92vw #0409243d
+}

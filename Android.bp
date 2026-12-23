@@ -3,7 +3,7 @@ android_app {
     manifest: "home/AndroidManifest.xml",
     srcs: ["home/src/**/*.java"],
     resource_dirs: ["home/res"],
-    asset_dirs: ["home/assets"],
+    asset_dirs: ["home/assets", "Setup/assets"],
     sdk_version: "current",
     min_sdk_version: "26",
     product_specific: true,
@@ -12,6 +12,7 @@ android_app {
 android_app {
     name: "VardenFirstRun",
     manifest: "Setup/AndroidManifest.xml",
+    asset_dirs: ["Setup/assets"],
     srcs: ["Setup/src/**/*.java"],
     sdk_version: "current",
     min_sdk_version: "26",

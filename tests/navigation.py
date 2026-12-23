@@ -97,9 +97,45 @@ def settings_test(browser,width):
  assert p.evaluate("calls.length===0&&document.querySelector('#notice').textContent.includes('RuStore')")
  p.close()
  print('PASS',width,'offline pixel parity and',sum(len(v) for v in routes.values()),'settings bridge routes')
+def studio_test(browser,width):
+ p=browser.new_page(viewport={"width":width,"height":int(width*9/16)},timezone_id="UTC",reduced_motion="reduce")
+ errors=[]
+ p.on('pageerror',lambda e: errors.append(str(e)))
+ p.add_init_script(MOCK+"""net=false;prefsData=JSON.stringify({local:false});
+ window.Date=class extends Date { constructor(...a){super(...(a.length?a:[Date.UTC(2026,1,1,21,17,20)]))} };""")
+ p.goto((ROOT/'home/assets/index.html').as_uri())
+ p.evaluate("settings()")
+ def check_art(name):
+  p.wait_for_function("name=>modal.artName===name && modal.image.naturalWidth===864",arg=name,timeout=6500)
+  assert p.evaluate("document.querySelectorAll('.showcase img').length===1")
+  assert p.evaluate("""() => {
+   let a=modal.image.getBoundingClientRect(),b=document.querySelector('.drawer').getBoundingClientRect();
+   return a.left>=0 && a.right<b.left && a.top>0 && a.bottom<innerHeight
+  }""")
+ for i,name in enumerate(["wifi","remote","display","account","grid","display","clock","gear","gear"]):
+  if i:p.evaluate("key('Down')")
+  check_art(name)
+  assert p.evaluate("modal.pos")==i
+  if name=="clock":
+   assert p.evaluate("!!modal.dial && document.querySelector('#time').textContent==='01:17'")
+ p.evaluate("key('Up');key('Up');key('Up');key('Down');key('Enter')")
+ check_art('clock')
+ p.evaluate("key('Down')")
+ check_art('globe')
+ p.evaluate("key('Down');key('Enter')")
+ check_art('clock')
+ assert p.evaluate("!!modal.dial && document.querySelector('#time').textContent==='21:17'")
+ p.evaluate("key('Escape');key('Escape');settings();key('Down');key('Escape')")
+ p.wait_for_timeout(225)
+ assert p.evaluate("!modal && !document.querySelector('.showcase') && !document.querySelector('#layer').classList.contains('studio')")
+ assert not errors,errors
+ p.close()
+ print('PASS',width,'offline artwork, rapid input, clock, time zone and panel close')
+
 with sync_playwright() as pw:
  b=pw.chromium.launch(executable_path=os.getenv('CHROME','/usr/bin/chromium'),args=['--disable-gpu'])
  for w in [1280,1920]:
   test(b,w)
   settings_test(b,w)
+  studio_test(b,w)
  b.close()

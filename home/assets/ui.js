@@ -37,9 +37,9 @@ const grid={id:'grid',service:'grid',name:'Приложения'};
 const save=()=>tv.save(JSON.stringify(prefs)),pkg=s=>apps.find(a=>a.service===s);
 function note(t){$('#notice').textContent=t;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#notice').textContent='',2900)}
 function clock(){
- let d=new Date();if(!prefs.local)d=new Date(d.getTime()+(240+d.getTimezoneOffset())*60000);
- $('#time').textContent=('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2);
- $('#date').textContent=d.toLocaleDateString('ru-RU',{weekday:'short',day:'numeric',month:'short'});
+ let d=new Date();if(!prefs.local)d=new Date(d.getTime()+4*3600000);
+ $('#time').textContent=('0'+(prefs.local?d.getHours():d.getUTCHours())).slice(-2)+':'+('0'+(prefs.local?d.getMinutes():d.getUTCMinutes())).slice(-2);
+ $('#date').textContent=d.toLocaleDateString('ru-RU',{weekday:'short',day:'numeric',month:'short',timeZone:prefs.local?undefined:'UTC'});
  $('#weather').textContent=connected&&!prefs.hideWeather&&feed.temp?'Самара  '+feed.temp:'';
  $('#network').innerHTML=connected?(sys.network==='Ethernet'?'Ethernet':icon('wifi')):'Офлайн';
 }
@@ -58,7 +58,7 @@ function statusChanged(){
  clock();
  if(modal&&modal.label==='Настройки'&&JSON.stringify(previous)!==JSON.stringify(sys))settings(modal.pos,true)
 }
-function resumeUI(){active=true;sys=details();networkChanged();clock();schedule();syncFeeds();if(modal&&modal.label==='Настройки')settings(modal.pos)}
+function resumeUI(){active=true;if(modal&&modal.artName==='clock')drawTime(modal);sys=details();networkChanged();clock();schedule();syncFeeds();if(modal&&modal.label==='Настройки')settings(modal.pos)}
 function refresh(){
  connected=tv.online();
  apps=JSON.parse(tv.list());apps.forEach(a=>a.service=brand(a));syncFeeds()
@@ -188,15 +188,92 @@ function library(name){
 }
 function goHome(){closeMenu();zone='dock';view=0;slide=0;render();schedule()}
 function schedule(){clearInterval(rotate);if(!prefs.fixed&&active)rotate=setInterval(()=>{if(zone==='dock'&&!modal&&listFor(dock[idx]).length>1){slide++;render()}},10500)}
-function pauseUI(){active=false;clearInterval(rotate)}
-function closeMenu(){modal=null;$('#layer').innerHTML=''}
+function pauseUI(){clearTimeout(dialTimer);active=false;clearInterval(rotate)}
+// Orthographic projection of the Blender dial in its tilted face plane.
+// Time comes from the same clock as the header. Only tick on an open dial.
+let dialTimer;
+function drawTime(m){
+ clearTimeout(dialTimer);
+ if(modal!==m||m.artName!=='clock'||!active)return;
+ const t=new Date(),ms=t.getTime();
+ const d=prefs.local?t:new Date(ms+4*3600000);
+ const hours=prefs.local?d.getHours():d.getUTCHours();
+ const minutes=prefs.local?d.getMinutes():d.getUTCMinutes();
+ if(!m.dial){
+  m.dial=el('canvas','hands');m.dial.width=m.dial.height=720;
+  m.showcase.appendChild(m.dial)
+ }
+ const c=m.dial.getContext('2d'),unit=720/7.6;
+ c.save();c.clearRect(0,0,720,720);c.translate(360,360);c.scale(unit,unit);
+ c.transform(.918161,.129039,-.065833,.982022,-.168001,.059243);
+ c.lineCap='round';
+ function line(color,width,y,end){
+  c.strokeStyle=color;c.lineWidth=width;c.beginPath();c.moveTo(0,y);c.lineTo(0,end);c.stroke()
+ }
+ function pin(color,r){
+  c.fillStyle=color;c.beginPath();c.arc(0,0,r,0,Math.PI*2);c.fill()
+ }
+ function hand(deg,len,w){
+  c.save();c.rotate(Math.PI*deg/180);
+  line('#071326bb',w*1.22,.225,-len-.014);
+  line('#b3cde6',w,.199,-len);line('white',w*.54,-.23,-len+.068);c.restore()
+ }
+ c.save();c.translate(0,1.137);c.rotate(Math.PI*t.getSeconds()/30);
+ line('#ff725d',.042,.105,-.407);pin('#ff725d',.068);c.restore();
+ hand(30*hours+minutes*.5,1.39,.193);hand(6*minutes,1.982,.13);
+ pin('#eaf6ff',.173);pin('#eb6447',.096);c.restore();
+ const stamp=('0'+hours).slice(-2)+':'+('0'+minutes).slice(-2);
+ if($('#time').textContent!==stamp)clock();
+ if(m.panel==='settings'){
+  const status=$('.drawer .focus span');
+  if(status&&status.textContent!==stamp)status.textContent=stamp
+ }
+ dialTimer=setTimeout(()=>drawTime(m),1005-ms%1000)
+}
+let previewTask;
+function closeMenu(){
+ clearTimeout(previewTask);clearTimeout(dialTimer);modal=null;$('#layer').innerHTML='';
+ $('#layer').classList.remove('studio')
+}
+// Shared local Blender renders. An app name or remote feed cannot select a path.
+const panels={
+ settings:['wifi','remote','display','account','grid','display','clock','gear','gear'],
+ av:['display'],stores:['account'],system:['gear'],updates:['gear'],
+ time:['clock','globe','clock','globe'],home:['display','display','grid','grid','grid','display']
+};
+function previewScene(){
+ clearTimeout(previewTask);
+ const m=modal;
+ if(!m||!m.panel)return;
+ const list=panels[m.panel],name=list[m.pos]||list[0],root=$('#layer');
+ if(!m.showcase){
+  root.classList.add('studio');
+  m.showcase=el('div','showcase');m.showcase.setAttribute('aria-hidden','true');
+  m.caption=el('div','caption');m.showcase.appendChild(m.caption);root.prepend(m.showcase)
+ }
+ m.caption.textContent=m.items[m.pos][0];
+ if(m.artName===name)return;
+ const reveal=()=>{
+  const img=new Image();img.alt='';img.decoding='async';
+  img.onload=()=>{
+   if(modal!==m||(list[m.pos]||list[0])!==name||m.artName===name)return;
+   if(m.image)m.image.remove();
+   if(m.dial){m.dial.remove();m.dial=null;clearTimeout(dialTimer)}
+   m.image=img;m.artName=name;m.showcase.prepend(img);
+   if(name==='clock')drawTime(m);
+   m.showcase.dataset.art=name
+  };
+  img.src=(location.protocol==='file:'?'../../Setup/assets/':'')+'intro/'+name+'.webp'
+ };
+ if(m.image)previewTask=setTimeout(reveal,75);else reveal()
+}
 function showPanel(s,title){
  s.tabIndex=-1;s.setAttribute('role','dialog');s.setAttribute('aria-modal','true');s.setAttribute('aria-label',title);
  $('#layer').appendChild(s);s.focus()
 }
-function menu(label,items,hint='',pos=0,wide=false,back=null){
+function menu(label,items,hint='',pos=0,wide=false,back=null,panel=null){
  closeMenu();if(!items.length){note('Список пока пуст');return}
- modal={label,items,hint,pos,wide,back};let s=el('section',wide?'wide':'drawer');
+ modal={label,items,hint,pos,wide,back,panel};let s=el('section',wide?'wide':'drawer');
  if(!wide)s.appendChild(el('h3','','VΛRDEN   /   TV'));s.appendChild(el('h2','',label));
  let start=wide?Math.floor(pos/18)*18:0;
  items.slice(start,start+18).forEach(([name,fn,glyph,value],i)=>{let b=wide?tile(name):el('button');
@@ -204,7 +281,7 @@ function menu(label,items,hint='',pos=0,wide=false,back=null){
   b.innerHTML=icon(glyph||'more');b.appendChild(el('strong','',name));if(value)b.appendChild(el('span','',value));
   let arrow=el('div');arrow.innerHTML=icon('back');arrow.firstChild.setAttribute('class','arrow');b.appendChild(arrow)
  }b.onclick=()=>{closeMenu();fn()};focus(b,i+start===pos);s.appendChild(b)});
- if(wide&&items.length>18)hint+='     ·     '+(1+Math.floor(pos/18))+' / '+Math.ceil(items.length/18);if(hint)s.appendChild(el('p','',hint));showPanel(s,label)
+ if(wide&&items.length>18)hint+='     ·     '+(1+Math.floor(pos/18))+' / '+Math.ceil(items.length/18);if(hint)s.appendChild(el('p','',hint));showPanel(s,label);previewScene()
 }
 function pin(a){
  let order=dock.filter(x=>x!==grid&&x.id!==a.id).map(x=>x.id);prefs.pins=[a.id,...order].slice(0,5);save();syncFeeds();idx=slide=0;goHome()
@@ -221,7 +298,7 @@ function stores(){
   const app=apps.find(a=>play?a.id==='com.android.vending':a.id==='ru.vk.store'||/^rustore( tv)?$/i.test(a.name.trim()));
   if(app)tv.launch(app.id);else note((play?'Google Play':'RuStore')+' не найден в списке приложений')
  }
- menu('Аккаунты и магазины',[['Войти в Google',()=>tv.launch('google'),'store'],['Google Play',()=>launchStore(true),'store'],['RuStore',()=>launchStore(false),'store'],['Аккаунты Android',()=>tv.launch('accounts'),'gear']],'Для входа откроется системное окно Android.',0,false,()=>settings(3))
+ menu('Аккаунты и магазины',[['Войти в Google',()=>tv.launch('google'),'store'],['Google Play',()=>launchStore(true),'store'],['RuStore',()=>launchStore(false),'store'],['Аккаунты Android',()=>tv.launch('accounts'),'gear']],'Для входа откроется системное окно Android.',0,false,()=>settings(3),'stores')
 }
 function settings(pos=0,fromStatus=false){
  if(!fromStatus&&tv.requestSystem)tv.requestSystem();
@@ -236,12 +313,12 @@ function settings(pos=0,fromStatus=false){
  ['Дата, время и язык',timePanel,'clock',$('#time').textContent],
  ['Система',systemPanel,'gear',sys.name],
  ['Все настройки Android',()=>tv.launch('settings'),'more']
- ],'VΛRDEN TV   ·   0.5   /   Разработка',Number.isInteger(pos)?pos:0)
+ ],'VΛRDEN TV   ·   0.6   /   Разработка',Number.isInteger(pos)?pos:0,false,null,'settings')
 }
 function av(){menu('Экран и звук',[
  ['Изображение',()=>tv.launch('screen'),'tv'],['Звуковой выход',()=>tv.launch('sound'),'audio'],
  ['Специальные возможности',()=>tv.launch('access'),'gear']
- ],sys.mode?'Текущий режим Android   ·   '+sys.mode:'Выберите режим в настройках устройства.',0,false,()=>settings(2))}
+ ],sys.mode?'Текущий режим Android   ·   '+sys.mode:'Выберите режим в настройках устройства.',0,false,()=>settings(2),'av')}
 function systemPanel(){
  sys=details();
  menu('Система',[
@@ -249,7 +326,7 @@ function systemPanel(){
  ['Хранилище',()=>tv.launch('storage'),'disk'],
  ['Обновление системы',updatePanel,'sync'],
  ['Настройки Android',()=>tv.launch('settings'),'gear']
- ],[sys.name,sys.build].filter(Boolean).join('   ·   '),0,false,()=>settings(7))
+ ],[sys.name,sys.build].filter(Boolean).join('   ·   '),0,false,()=>settings(7),'system')
 }
 function updatePanel(){
  sys=details();
@@ -258,7 +335,7 @@ function updatePanel(){
  ['Настройки обновлений',()=>tv.launch('updates'),'sync'],
  ['Проверить хранилище',()=>tv.launch('storage'),'disk'],
  ['Назад',systemPanel,'back']
- ],drives+'Установкой управляет системный мастер устройства. Открытие настроек не запускает установку.',0,false,systemPanel)
+ ],drives+'Установкой управляет системный мастер устройства. Открытие настроек не запускает установку.',0,false,systemPanel,'updates')
 }
 function timePanel(pos=0){
  menu('Дата, время и язык',[
@@ -266,7 +343,7 @@ function timePanel(pos=0){
  ['Язык и регион',()=>tv.launch('locale'),'gear'],
  ['Часы на главной',()=>{prefs.local=!prefs.local;save();clock();timePanel(2)},'clock',prefs.local?'Системные':'Самара'],
  ['Погода Самары',()=>{prefs.hideWeather=!prefs.hideWeather;prefs.weatherChoice=true;save();if(tv.weather)tv.weather(!prefs.hideWeather);clock();timePanel(3)},'info',prefs.hideWeather?'Выкл':'Вкл']
- ],'Источник погоды — Open-Meteo. Координаты устройства не нужны.',pos,false,()=>settings(6))
+ ],'Источник погоды — Open-Meteo. Координаты устройства не нужны.',pos,false,()=>settings(6),'time')
 }
 function display(pos=0){
  function flip(k,p){prefs[k]=!prefs[k];save();syncFeeds();display(p)}
@@ -277,7 +354,7 @@ function display(pos=0){
  ['Обновить подборки',()=>{if(connected)tv.reload();note(connected?'Обновляем каталоги':'Нет подключения к интернету')},'sync'],
  ['Вернуть порядок приложений',()=>{prefs.pins=[];save();syncFeeds();idx=0;goHome()},'grid'],
  ['Выбор главного экрана',()=>tv.launch('home'),'home']
- ],'При быстрой прокрутке загружаем меньше промежуточных афиш. Качество картинки сохраняется.',pos,false,()=>settings(5))
+ ],'При быстрой прокрутке загружаем меньше промежуточных афиш. Качество картинки сохраняется.',pos,false,()=>settings(5),'home')
 }
 const layout=['АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ-.,','ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'];
 let query='',lang=0;
@@ -339,7 +416,7 @@ function key(k){
   let n=wide?6:1,step=({Left:-1,Right:1,Up:-n,Down:n})[k]||0;
   let next=Math.max(0,Math.min(items.length-1,pos+step));
   if(wide&&Math.floor(next/18)!==Math.floor(pos/18))return menu(label,items,hint,next,wide,modal.back);
-  const buttons=$('section').querySelectorAll('button');focus(buttons[pos%18],false);focus(buttons[next%18],true);modal.pos=next;return
+  const buttons=$('section').querySelectorAll('button');focus(buttons[pos%18],false);focus(buttons[next%18],true);modal.pos=next;previewScene();return
  }
  schedule();
  if(k==='Escape')return goHome();
