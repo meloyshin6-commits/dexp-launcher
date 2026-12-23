@@ -20,11 +20,15 @@ hw.keyboard=yes
 hw.dPad=yes
 hw.mainKeys=yes
 CONFIG
-if [[ -c /dev/kvm && ! -w /dev/kvm ]]; then
- sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-fi
 adb start-server
 start_avd(){
+ # The runner can recreate /dev/kvm after the last VM exits. Check access
+ # at each cold boot, limited to this user on the disposable hosted VM.
+ test -c /dev/kvm
+ if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+  sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+ fi
+ test -r /dev/kvm && test -w /dev/kvm || return 1
  emulator @varden-ci -port 5554 -accel on -gpu swiftshader_indirect -no-window -no-snapshot -no-boot-anim -no-audio -no-metrics >> "$d/emu.log" 2>&1 &
  emu=$!
 }
@@ -68,7 +72,12 @@ unset CI_SIGN
 value(){ timeout 30 adb shell "$@" | tr -d '\r'; }
 wait_boot(){
  echo "Waiting for clean boot on $ANDROID_SERIAL"
- timeout 120 adb wait-for-device
+ for attempt in $(seq 1 60);do
+  if ! kill -0 "$emu" 2>/dev/null;then echo "Emulator exited before connecting";return 1;fi
+  if timeout 2 adb get-state 2>/dev/null | grep -Fxq device;then break;fi
+  sleep 1
+ done
+ timeout 8 adb wait-for-device
  timeout 150 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2;done'
  test "$(value getprop ro.kernel.qemu)" = 1 || test "$(value getprop ro.boot.qemu)" = 1
  test "$(value getprop ro.build.version.sdk)" = 31
@@ -151,6 +160,7 @@ sleep 1
 echo "Running fresh activity from the saved city step"
 timeout 40 adb shell am instrument -w studio.varden.lab/.ZoneCheck | tee "$d/zone"
 grep -Fq 'zone=PASS' "$d/zone"
+echo "System zone $(value getprop persist.sys.timezone)"
 test "$(value getprop persist.sys.timezone)" = Europe/Samara
 test "$(value settings get global auto_time_zone)" = 0
 timeout 40 adb shell am start -W -n studio.varden.setup/.FirstRun
@@ -259,6 +269,7 @@ echo "Boot count $oldboot -> $newboot"
 [[ "$oldboot" =~ ^[0-9]+$ && "$newboot" =~ ^[0-9]+$ && "$newboot" -gt "$oldboot" ]]
 flags 1
 check_home
+echo "System zone $(value getprop persist.sys.timezone)"
 test "$(value getprop persist.sys.timezone)" = Europe/Samara
 test "$(value settings get global auto_time_zone)" = 0
 sleep 5
