@@ -11,6 +11,7 @@ from zipfile import ZipFile
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tools"))
 import build_dz432 as board
+from ota_test import manifest, write_fixture
 
 class BoardTests(unittest.TestCase):
     def setUp(self):
@@ -87,6 +88,65 @@ m(){ touch SHOULD_NOT_BUILD; }
         self.assertIn("ARM",process.stderr)
         self.assertFalse((self.root/"SHOULD_NOT_BUILD").exists())
 
+    def test_build_requests_full_ota_and_collects_exact_pair(self):
+        # A shell double for envsetup verifies build goal and output selection only.
+        self.stage_files()
+        self.write("build/envsetup.sh", """
+lunch(){ export ANDROID_PRODUCT_OUT="$OUT_DIR/target/product/lab"; }
+get_build_var(){
+ case "$1" in
+  TARGET_PRODUCT) echo varden_dz432 ;;
+  TARGET_ARCH) echo arm ;;
+  PLATFORM_SDK_VERSION) echo 31 ;;
+  AB_OTA_UPDATER|PRODUCT_USE_DYNAMIC_PARTITIONS) echo true ;;
+  PRODUCT_CHARACTERISTICS) echo nosdcard,tv ;;
+ esac
+}
+m(){
+  [[ " $* " == *" target-files-package "* && " $* " == *" otapackage "* && " $* " == *" dist "* ]] || exit 3
+  mkdir -p "$DIST_DIR" "$ANDROID_PRODUCT_OUT"
+  cp fixture.zip "$DIST_DIR/varden_dz432-target_files-fixture.zip"
+  cp pair.zip "$ANDROID_PRODUCT_OUT/varden_dz432-ota-$TAG.zip"
+}
+""")
+        self.write(board.MODULE/board.MARKER,"fixture")
+        self.write(board.MODULE/"firmware/build.sh",(ROOT/"firmware/build.sh").read_text())
+        self.stage_zip()
+        write_fixture(self.root/"pair.zip", "post-sdk-level=31\npost-build-incremental=42\n")
+        from os import environ
+        with patch.dict(environ,TAG="fixture"):
+            result=board.build(self.root,self.root/"good")
+            self.assertEqual(result["issues"],[])
+            self.assertTrue(result["ota"]["hashes_match"])
+            self.assertFalse(result["usb_ready"])
+            self.assertFalse(result["ota"]["installation_allowed"])
+            self.assertTrue((self.root/"good/inspection.json").is_file())
+        with patch.dict(environ,TAG="unrelated"):
+            with self.assertRaises((ValueError,subprocess.CalledProcessError)):
+                board.build(self.root,self.root/"bad")
+
+    def test_mixed_builds_and_incrementals_are_rejected(self):
+        self.stage_zip()
+        write_fixture(self.root/"pair.zip","post-sdk-level=31\npost-build-incremental=42",
+                      metadata=manifest(["boot","system"]))
+        self.assertIn("OTA: partition set differs from target files",
+                      board.review(self.archive,self.root/"pair.zip")["issues"])
+        for field in ("post-sdk-level=33\npost-build-incremental=42",
+                      "post-sdk-level=31\npost-build-incremental=23",
+                      "post-sdk-level=31\npost-build-incremental=42\npre-build-incremental=5",
+                      "post-sdk-level=31\npost-build-incremental=42\nota-wipe=yes"):
+            with self.subTest(field=field):
+                write_fixture(self.root/"pair.zip",field)
+                self.assertTrue(board.review(self.archive,self.root/"pair.zip")["issues"])
+        for prop,value in (("ro.product.product.device","notlab"),
+                           ("ro.build.fingerprint","unrelated"),
+                           ("ro.product.product.model","Not-DZ")):
+            with self.subTest(prop=prop):
+                self.stage_zip({"PRODUCT/etc/build.prop":"ro.varden.tv.version=0.11\n"
+                                +prop+"="+value})
+                write_fixture(self.root/"pair.zip","post-sdk-level=31\npost-build-incremental=42")
+                self.assertTrue(board.review(self.archive,self.root/"pair.zip")["issues"])
+
     def resource_fixture(self,names):
         stream=BytesIO()
         with ZipFile(stream,"w") as archive:
@@ -97,9 +157,10 @@ m(){ touch SHOULD_NOT_BUILD; }
     def stage_zip(self,edits=None):
         members={"META/misc_info.txt":"ab_update=true\nuse_dynamic_partitions=true",
                  "META/ab_partitions.txt":"\n".join(board.IMAGES),
-                 "SYSTEM/build.prop":"ro.build.version.sdk=31\nro.product.cpu.abilist=armeabi-v7a,armeabi\n",
+                 "SYSTEM/build.prop":("ro.build.version.sdk=31\nro.product.cpu.abilist=armeabi-v7a,armeabi\n"
+                     "ro.build.version.incremental=42\nro.system.build.fingerprint=unit\n"),
                  "PRODUCT/etc/build.prop":"ro.varden.tv.version=0.11",
-                 "VENDOR/build.prop":"ro.product.vendor.model=DZ-432",
+                 "VENDOR/build.prop":"ro.product.vendor.model=DZ-432\nro.product.vendor.device=lab",
                  "SYSTEM/media/bootanimation.zip":self.resource_fixture(
                      ["desc.txt","part0/0000.png","part1/0107.png"]),
                  "SYSTEM/media/audio/notifications/VardenLight.ogg":b"test",

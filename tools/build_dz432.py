@@ -10,6 +10,7 @@ import sys
 import tempfile
 from zipfile import ZipFile, BadZipFile
 from integrate_systemui import patch
+from review_ota import review as inspect_ota
 
 SRC = Path(__file__).resolve().parents[1]
 MODULE = Path("vendor/varden/tv")
@@ -121,7 +122,32 @@ def component_assets(z,files,path,required):
         if missing:
             raise ValueError("Missing resources in "+path+": "+", ".join(sorted(missing)))
 
-def review(target):
+def product_property(properties, field):
+    """Resolve the effective Android 12 product value, not any matching partition."""
+    key = "ro.product." + field
+    if properties.get(key):
+        return properties[key]
+    order = properties.get("ro.product.property_source_order","product,odm,vendor,system_ext,system")
+    for source in order.split(","):
+        value = properties.get("ro.product." + source.strip() + "." + field)
+        if value:
+            return value
+    return None
+
+def match_update(report, ota):
+    issues=report["issues"]
+    result=inspect_ota(ota,device=report["device"])
+    report["ota"]=result
+    issues.extend("OTA: "+reason for reason in result["blocks"])
+    if result.get("kind")!="possible full update":
+        issues.append("Expected an engineering full OTA without source-build requirements")
+    if sorted(result.get("partitions",[])) != sorted(report["ab_partitions"]):
+        issues.append("OTA: partition set differs from target files")
+    for key in ("device","sdk","incremental","fingerprint"):
+        if not report.get(key) or report[key]!=result.get(key):
+            issues.append("OTA: missing or mismatched "+key)
+
+def review(target, ota=None):
     """Report structural compatibility. No package extraction, key handling or trust decision."""
     issues=[]
     report={"product":"varden_dz432","issues":issues,"usb_ready":False,
@@ -149,18 +175,26 @@ def review(target):
                 issues.append("Missing system build properties")
             properties={}
             for name in ("SYSTEM/build.prop","VENDOR/build.prop","PRODUCT/etc/build.prop",
-                         "PRODUCT/build.prop","SYSTEM/product/etc/build.prop","SYSTEM/vendor/build.prop"):
+                         "PRODUCT/build.prop","SYSTEM/product/etc/build.prop","SYSTEM/vendor/build.prop",
+                         "ODM/etc/build.prop","VENDOR/odm/etc/build.prop","SYSTEM_EXT/etc/build.prop",
+                         "SYSTEM/system_ext/etc/build.prop"):
                 if name in files:
                     properties.update(props(read_text(z,name)))
             sdk=properties.get("ro.build.version.sdk",properties.get("ro.system.build.version.sdk"))
             arch=properties.get("ro.product.cpu.abilist",properties.get("ro.system.product.cpu.abilist",""))
             report["sdk"]=sdk
             report["abi"]=arch
+            report["device"]=product_property(properties,"device")
+            report["fingerprint"]=(properties.get("ro.build.fingerprint")
+                                   or properties.get("ro.system.build.fingerprint"))
+            report["incremental"]=(properties.get("ro.build.version.incremental")
+                                   or properties.get("ro.system.build.version.incremental"))
             models={v for k,v in properties.items() if k in (
                 "ro.product.model","ro.product.vendor.model","ro.product.product.model",
-                "ro.product.system.model","ro.product.odm.model")}
+                "ro.product.system.model","ro.product.odm.model","ro.product.system_ext.model")}
             report["declared_models"]=sorted(models)
-            if not any(model.strip().upper()=="DZ-432" for model in models):
+            report["model"]=product_property(properties,"model")
+            if (report["model"] or "").strip().upper()!="DZ-432":
                 issues.append("The reported product model does not identify DZ-432")
             if sdk!="31":
                 issues.append("Android 12 API 31 required")
@@ -200,7 +234,9 @@ def review(target):
                     component_assets(z,files,component,required)
                 except (ValueError,BadZipFile) as exc:
                     issues.append(component+" / "+str(exc))
-    except (OSError,ValueError,RuntimeError,KeyError,BadZipFile,NotImplementedError) as exc:
+        if ota is not None:
+            match_update(report,ota)
+    except (OSError,EOFError,ValueError,RuntimeError,KeyError,BadZipFile,NotImplementedError) as exc:
         issues.append(str(exc))
     return report
 
@@ -212,7 +248,11 @@ def build(root,output):
     files=list((output/"dist").glob("varden_dz432-target_files-*.zip"))
     if len(files)!=1:
         raise ValueError("Expected one fresh varden_dz432 target-files archive")
-    report=review(files[0])
+    target=files[0]
+    ota=target.with_name(target.name.replace("-target_files-","-ota-",1))
+    report=review(target,ota)
+    report["target_files"]=target.name
+    report["engineering_ota"]=ota.name
     (output/"inspection.json").write_text(json.dumps(report,indent=2)+"\n")
     return report
 
@@ -226,10 +266,12 @@ def main():
             cmd.add_argument("new_output",type=Path)
         else:
             cmd.add_argument("--board-product",required=name=="prepare")
-    sub.add_parser("inspect").add_argument("target_files",type=Path)
+    inspect=sub.add_parser("inspect")
+    inspect.add_argument("target_files",type=Path)
+    inspect.add_argument("--ota",type=Path,help="Compare the accompanying full A/B update")
     args=parser.parse_args()
     if args.action=="inspect":
-        result=review(args.target_files)
+        result=review(args.target_files,args.ota)
     elif args.action=="check":
         result={"issues":inspect_source(args.tree.resolve(),args.board_product),"usb_ready":False}
     elif args.action=="prepare":

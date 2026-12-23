@@ -1,10 +1,41 @@
 import sys
+import base64
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
-from zipfile import ZipFile
+from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
-from review_ota import review, META, PROPS
+from review_ota import review, META, PROPS, manifest_info
+
+def manifest(names, minor=0, partial=False):
+    head=bytes([0x60, minor, 0x80, 1, int(partial)])
+    return head+b"".join(bytes([0x6a,len(n)+2,10,len(n)])+n.encode() for n in names)
+
+def write_fixture(path, extra="", device="lab", props=None, damage=None,
+                  compression=ZIP_STORED, data_len=1, padding=False, metadata=None):
+    # Invented bytes for the streaming and envelope tests. No valid partition data.
+    if metadata is None:
+        metadata=manifest(("boot","vendor_boot","dtbo","vbmeta","system","vendor"))
+    if padding:
+        metadata+=b"\x92\x01\x80\x80\x40"+b"X"*1048576
+    prefix=(b"CrAU"+(2).to_bytes(8,"big")+len(metadata).to_bytes(8,"big")
+            +(1).to_bytes(4,"big")+metadata)
+    data=prefix+b"S"+b"B"*data_len
+    encoded=lambda b:base64.b64encode(hashlib.sha256(b).digest()).decode()
+    if props is None:
+        props=(f"FILE_SIZE={len(data)}\nMETADATA_SIZE={len(prefix)}\n"
+               f"FILE_HASH={encoded(data)}\nMETADATA_HASH={encoded(prefix)}\n")
+    elif props=="sizes-only":
+        props=f"FILE_SIZE={len(data)}\nMETADATA_SIZE={len(prefix)}\n"
+    if damage is not None:
+        body=bytearray(data)
+        body[damage]^=1
+        data=bytes(body)
+    with ZipFile(path,"w") as out:
+        out.writestr(META,"ota-type=AB\npre-device="+device+"\npost-build=unit\n"+extra)
+        out.writestr(PROPS,props)
+        out.writestr("payload.bin",data,compress_type=compression)
 
 class Review(unittest.TestCase):
     def setUp(self):
@@ -13,11 +44,33 @@ class Review(unittest.TestCase):
         self.path=Path(tmp.name)/"test.zip"
 
     def candidate(self,extra="",device="lab",props=None):
-        data=b"CrAU"+(2).to_bytes(8,"big")+(2).to_bytes(8,"big")+(1).to_bytes(4,"big")+b"ABCD"
-        with ZipFile(self.path,"w") as out:
-            out.writestr(META,"ota-type=AB\npre-device="+device+"\npost-build=unit\n"+extra)
-            out.writestr(PROPS,props or "FILE_SIZE=28\nMETADATA_SIZE=26\n")
-            out.writestr("payload.bin",data)
+        write_fixture(self.path,extra,device,props)
+
+    def test_stream_integrity_covers_header_and_body(self):
+        for damage in (None,24,-1):
+            with self.subTest(damage=damage):
+                write_fixture(self.path,damage=damage,data_len=1048589,padding=True)
+                result=review(self.path,"lab")
+                self.assertEqual(result["hashes_match"],damage is None)
+                self.assertEqual(bool(result["blocks"]),damage is not None)
+                self.assertEqual("METADATA_HASH mismatch" in result["blocks"],damage==24)
+                self.assertFalse(result["installation_allowed"])
+
+    def test_require_payload_hashes_and_stored_format(self):
+        self.candidate(props="sizes-only")
+        self.assertIn("FILE_HASH mismatch",review(self.path,"lab")["blocks"])
+        write_fixture(self.path,compression=ZIP_DEFLATED)
+        self.assertFalse(review(self.path,"lab")["hashes_match"])
+
+    def test_partition_manifest(self):
+        self.assertEqual(manifest_info(manifest(["boot","vendor"]))["partitions"],["boot","vendor"])
+        for malformed in (b"", b"\x80"*12, b"\x6a\x50\x10", b"\x6a\x01\x0a",
+                          manifest(["boot","boot"]), manifest([".."]), manifest([""])):
+            with self.assertRaises(ValueError):
+                manifest_info(malformed)
+        for meta in (manifest(["boot"],minor=6),manifest(["boot"],partial=True)):
+            write_fixture(self.path,metadata=meta)
+            self.assertTrue(review(self.path,"lab")["blocks"])
 
     def test_is_not_install_authorization(self):
         self.candidate(device="lab|second")

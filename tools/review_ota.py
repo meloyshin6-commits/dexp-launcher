@@ -1,12 +1,95 @@
 """Read-only, offline triage of Android A/B ZIP candidates. No install or signature decisions."""
 import argparse
+from base64 import b64encode
+from hashlib import sha256
 import json
 from pathlib import Path
+import re
 from zipfile import ZipFile, BadZipFile, ZIP_STORED
 
 META = "META-INF/com/android/metadata"
 PROPS = "payload_properties.txt"
 MAX_TEXT = 128 * 1024
+MAX_MANIFEST = 32 * 1024 * 1024
+
+def _wire_fields(raw):
+    """Scan just the two message levels used below. Skip operation blobs in place."""
+    data = memoryview(raw)
+    position = 0
+    def integer():
+        nonlocal position
+        value = 0
+        for shift in range(0,70,7):
+            if position >= len(data):
+                raise ValueError("truncated protobuf integer")
+            byte = data[position]
+            position += 1
+            if shift == 63 and byte > 1:
+                raise ValueError("protobuf integer overflow")
+            value |= (byte & 127) << shift
+            if byte < 128:
+                return value
+        raise ValueError("invalid protobuf integer")
+    while position < len(data):
+        field, wire = divmod(integer(),8)
+        if not 0 < field < 2**29 or wire not in (0,1,2,5):
+            raise ValueError("invalid payload manifest field")
+        if wire == 0:
+            yield field,wire,integer()
+            continue
+        size = integer() if wire == 2 else (8 if wire == 1 else 4)
+        end = position + size
+        if end > len(data):
+            raise ValueError("truncated payload manifest field")
+        yield field,wire,data[position:end]
+        position = end
+
+def manifest_info(raw):
+    """Read DeltaArchiveManifest and PartitionUpdate fields in update_metadata.proto."""
+    if not 0 < len(raw) <= MAX_MANIFEST:
+        raise ValueError("invalid manifest size")
+    flags, names = {}, []
+    uses_source = False
+    for field,wire,value in _wire_fields(raw):
+        if field in (12,16):  # minor_version, partial_update
+            if wire != 0 or field in flags:
+                raise ValueError("invalid payload flags")
+            flags[field] = value
+        elif field == 13:  # partitions
+            if wire != 2 or len(names) >= 512:
+                raise ValueError("invalid partition list")
+            name = None
+            for key,kind,item in _wire_fields(value):
+                if key == 1:
+                    if name is not None or kind != 2 or len(item) > 128:
+                        raise ValueError("invalid partition name")
+                    name = bytes(item).decode("ascii")
+                elif key == 6:  # old_partition_info
+                    uses_source = True
+            if not name or not re.fullmatch(r"[a-zA-Z0-9_-]+",name) or name in names:
+                raise ValueError("invalid or duplicate partition")
+            names.append(name)
+    if not names:
+        raise ValueError("manifest has no partitions")
+    return {"partitions": names, "delta": bool(flags.get(12) or uses_source),
+            "partial": bool(flags.get(16))}
+
+def check_hashes(z, payload, props, metadata_bytes, errors):
+    """Check integrity, not origin. Android excludes the signature from METADATA_HASH."""
+    whole, prefix = sha256(), sha256()
+    remaining = metadata_bytes
+    with z.open(payload) as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            whole.update(chunk)
+            if remaining:
+                prefix.update(chunk[:remaining])
+                remaining -= min(remaining, len(chunk))
+    ok = True
+    for key, digest in (("FILE_HASH",whole), ("METADATA_HASH",prefix)):
+        if props.get(key) != b64encode(digest.digest()).decode("ascii"):
+            errors.append(key+" mismatch")
+            ok = False
+    return ok
 
 def fields(z, name):
     member = z.getinfo(name)
@@ -23,7 +106,7 @@ def fields(z, name):
     return result
 
 def review(path, device=None, fingerprint=None, incremental=None):
-    info = {"format": "unknown", "blocks": [], "installation_allowed": False,
+    info = {"format": "unknown", "blocks": [], "installation_allowed": False, "hashes_match": False,
             "signature": "not checked", "board": "not checked", "recovery": "not checked"}
     errors = info["blocks"]
     try:
@@ -40,6 +123,12 @@ def review(path, device=None, fingerprint=None, incremental=None):
                 raise ValueError("not a supported Android A/B candidate")
             if not {PROPS, "payload.bin"} <= names:
                 raise ValueError("incomplete A/B container")
+            info["device"] = meta.get("pre-device")
+            info["fingerprint"] = meta.get("post-build")
+            info["incremental"] = meta.get("post-build-incremental")
+            info["sdk"] = meta.get("post-sdk-level")
+            info["kind"] = ("incremental" if {"pre-build", "pre-build-incremental"} & meta.keys()
+                            else "possible full update")
             for key, current in (("pre-device",device), ("pre-build",fingerprint),
                                  ("pre-build-incremental",incremental)):
                 expected = meta.get(key)
@@ -49,15 +138,16 @@ def review(path, device=None, fingerprint=None, incremental=None):
                     errors.append("no local value to compare with "+key)
                 elif expected and current not in expected.split("|"):
                     errors.append("mismatch for "+key)
-            for key in ("ota-wipe", "ota-downgrade", "spl-downgrade", "serialno"):
+            for key in ("ota-wipe", "ota-downgrade", "spl-downgrade", "serialno",
+                        "ota-retrofit-dynamic-partitions"):
                 if meta.get(key):
                     errors.append("requires manual review of "+key)
             if not meta.get("post-build"):
                 errors.append("missing post-build")
             props = fields(z, PROPS)
             payload = z.getinfo("payload.bin")
-            if payload.compress_type != ZIP_STORED:
-                errors.append("payload is not stored uncompressed")
+            if payload.compress_type != ZIP_STORED or payload.compress_size != payload.file_size:
+                raise ValueError("payload is not stored uncompressed")
             if props.get("FILE_SIZE") != str(payload.file_size):
                 errors.append("payload size mismatch")
             with z.open(payload) as stream:
@@ -67,13 +157,24 @@ def review(path, device=None, fingerprint=None, incremental=None):
             else:
                 manifest = int.from_bytes(header[12:20],"big")
                 signatures = int.from_bytes(header[20:24],"big")
-                if not manifest or not signatures or 24+manifest+signatures >= payload.file_size:
-                    errors.append("invalid payload sizes")
+                if not 0 < manifest <= MAX_MANIFEST or 24+manifest+signatures >= payload.file_size:
+                    raise ValueError("invalid payload sizes")
+                if not signatures:
+                    errors.append("missing metadata signature")
                 if props.get("METADATA_SIZE") != str(24+manifest):
                     errors.append("metadata size mismatch")
+                if not errors:
+                    info["hashes_match"] = check_hashes(z,payload,props,24+manifest,errors)
+                with z.open(payload) as stream:
+                    stream.read(24)
+                    details = manifest_info(stream.read(manifest))
+                info.update(details)
+                if details["partial"]:
+                    errors.append("partial payload")
+                if details["delta"] and info["kind"] != "incremental":
+                    errors.append("delta payload without source-build requirements")
             info["file_bytes"] = Path(path).stat().st_size
-            info["kind"] = "incremental" if meta.get("pre-build") else "possible full update"
-    except (OSError, KeyError, BadZipFile, ValueError, RuntimeError, NotImplementedError) as e:
+    except (OSError, EOFError, KeyError, BadZipFile, ValueError, RuntimeError, NotImplementedError) as e:
         errors.append(str(e))
     return info
 
