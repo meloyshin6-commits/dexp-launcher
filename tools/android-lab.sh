@@ -145,17 +145,24 @@ shot(){
  timeout 40 adb logcat -d -t 1500 | grep -Ei 'chromium|AndroidRuntime|VardenWindow' | tail -22 || true
  return 1
 }
-# Stream and SurfaceView belong only to the test APK, outside the TV product.
-timeout 40 adb shell am start -W -n studio.varden.lab/.SwitchProbe
-for try in $(seq 1 43); do
- sleep 1
- timeout 40 adb logcat -d -s VardenAvTest:I > "$d/stream.log"
- if grep -Eq 'PASS|FAIL' "$d/stream.log";then break;fi
+# Fresh app process per run, same boot. Include the very first run. A later
+# success must not conceal a failure or count log lines from a previous process.
+avc_ok=1
+for trial in 1 2 3; do
+ echo "AVC overlay trial $trial"
+ timeout 40 adb shell am start -W -n studio.varden.lab/.SwitchProbe
+ pid=$(value pidof studio.varden.lab)
+ [[ "$pid" =~ ^[0-9]+$ ]]
+ for try in $(seq 1 43); do
+  sleep 1
+  timeout 40 adb logcat -d --pid="$pid" -s VardenAvTest:I > "$d/stream-$trial.log"
+  if grep -Eq 'PASS|FAIL' "$d/stream-$trial.log";then break;fi
+ done
+ cat "$d/stream-$trial.log"
+ if ! grep -Fq 'PASS 135 ordered frames' "$d/stream-$trial.log" ||
+    grep -Fq 'FAIL' "$d/stream-$trial.log";then avc_ok=0;fi
+ timeout 40 adb shell am force-stop studio.varden.lab
 done
-cat "$d/stream.log"
-avc_ok=0
-if grep -Fq 'PASS 135 ordered frames' "$d/stream.log";then avc_ok=1;fi
-timeout 40 adb shell am force-stop studio.varden.lab
 # Only Varden Home ever holds the product role. Stock Launcher3 is
 # present on this AVD, so configure it as on a provisioned test bench.
 timeout 40 adb install --no-incremental "$d/home-aligned.apk"

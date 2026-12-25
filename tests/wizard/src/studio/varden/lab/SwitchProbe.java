@@ -34,6 +34,7 @@ public final class SwitchProbe extends Activity implements SurfaceHolder.Callbac
     private long opened;
     private boolean starting;
     private final AtomicLongArray committed=new AtomicLongArray(3);
+    private final long[] requested=new long[3];
     private final AtomicLongArray replaced=new AtomicLongArray(3);
     private final AtomicLongArray renderedAt=new AtomicLongArray(FRAMES);
     private final CountDownLatch lastFrame=new CountDownLatch(1);
@@ -67,7 +68,8 @@ public final class SwitchProbe extends Activity implements SurfaceHolder.Callbac
             card.getViewTreeObserver().registerFrameCommitCallback(()->{
                 long now=System.nanoTime();
                 if(stage==segment&&visibleWithFocus()&&committed.compareAndSet(segment,0,now))
-                    Log.i(TAG,"Card committed segment="+segment+" ms="+((now-started)/1000000));
+                    Log.i(TAG,"Card committed segment="+segment+" ms="+((now-started)/1000000)
+                            +" queuedToCommitMs="+((now-requested[segment])/1000000));
             });
             card.invalidate();
         }
@@ -78,15 +80,22 @@ public final class SwitchProbe extends Activity implements SurfaceHolder.Callbac
         else Log.w(TAG,"Unconfirmed card segment="+segment+" focus="+video.hasFocus()
                 +" alpha="+card.getAlpha()+" hardware="+card.isHardwareAccelerated());
     }
-    private void preview(int segment){
+    private void preview(int segment,long queued){
         // Synthetic events in this player's own window, no permissions or system volume changes.
         long now=System.nanoTime();
         if(stage>=0)replaced.compareAndSet(stage,0,now);
         stage=segment;
+        requested[segment]=queued;
+        // The startup preview was hidden before the decoder started. Its bounds
+        // must remain usable and the new content must not request a parent layout.
+        boolean ready=card.getWidth()>0&&card.getHeight()>0;
         if(segment==0)card.volume(0,15,9,false);
         else if(segment==1)card.notice(VardenCard.INFO,"Уведомление","Проверка во время видео");
         else card.volume(0,15,9,true);
         card.reveal();
+        if(!ready||card.isLayoutRequested()||card.getAlpha()!=1f||!card.isShown()){
+            Log.e(TAG,"FAIL Card was not immediately ready for segment "+segment);
+        }
         observeCard(segment,now);
     }
     public void surfaceChanged(SurfaceHolder h,int fmt,int w,int height) {}
@@ -223,7 +232,8 @@ public final class SwitchProbe extends Activity implements SurfaceHolder.Callbac
                     h=out.getInteger("crop-bottom")-out.getInteger("crop-top")+1;
                 if(frame%PART==0){
                     Log.i(TAG,"frame="+frame+" size="+w+"x"+h);
-                    runOnUiThread(()->preview(seg));
+                    long queued=System.nanoTime();
+                    runOnUiThread(()->preview(seg,queued));
                 }
                 require(w==(seg==1?1920:1280)&&h==(seg==1?1080:720),"Unexpected output: "+out);
                 if(base==0)base=System.nanoTime()+30000000L;

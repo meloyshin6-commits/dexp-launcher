@@ -15,6 +15,8 @@ public final class VardenCard extends View {
     private static final int AUDIO=3, MUTED=4;
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint label=new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final TextPaint detail=new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final DecelerateInterpolator easing=new DecelerateInterpolator();
     private final Typeface medium=Typeface.create("sans-serif-medium",Typeface.NORMAL);
     private final RectF body=new RectF(5,4,427,88);
     private final Shader base=new LinearGradient(5,0,410,106,
@@ -29,6 +31,8 @@ public final class VardenCard extends View {
     private int kind=-1, percent=-1;
     private float fraction;
     private String title="",bodyText="",percentage="";
+    private String displayTitle="",displayBody="";
+    private float numberX;
     private int accent=-1;
     private Bitmap plate;
 
@@ -43,8 +47,13 @@ public final class VardenCard extends View {
         p.setStrokeJoin(Paint.Join.ROUND);
         speaker.moveTo(32,42);speaker.lineTo(38,42);speaker.lineTo(45,36);
         speaker.lineTo(45,56);speaker.lineTo(38,50);speaker.lineTo(32,50);speaker.close();
+        label.setTypeface(medium);
+        label.setColor(Color.WHITE);
+        detail.setTypeface(Typeface.DEFAULT);
+        detail.setColor(0xffd0e0f9);
+        detail.setTextSize(16);
         slide.setDuration(125);
-        slide.setInterpolator(new DecelerateInterpolator());
+        slide.setInterpolator(easing);
         slide.addUpdateListener(a->{fraction=(Float)a.getAnimatedValue();invalidate();});
     }
     public int margin(){return Math.round(32*scale);}
@@ -84,11 +93,24 @@ public final class VardenCard extends View {
         if(kind==icon&&percent==value&&title.equals(heading)&&bodyText.equals(message)
                 &&getVisibility()==VISIBLE&&!animateOut&&plate!=null)return;
         slide.cancel();
-        if(percent>=0&&value>=0&&isShown()&&getAlpha()>.1f&&percent!=value) {
+        if(percent>=0&&value>=0&&isShown()&&!animateOut&&percent!=value) {
             slide.setFloatValues(fraction,value/100f);slide.start();
         } else fraction=value/100f;
+        // Widths are in the card's logical coordinate system. Never shape or
+        // truncate unchanged labels on the animation path.
+        if(kind<0||!title.equals(heading)||(percent<0)!=(value<0)){
+            label.setTextSize(value<0?21:20);
+            displayTitle=TextUtils.ellipsize(heading,label,value<0?319:264,
+                    TextUtils.TruncateAt.END).toString();
+        }
+        if(!bodyText.equals(message)){
+            displayBody=TextUtils.ellipsize(message,detail,319,TextUtils.TruncateAt.END).toString();
+        }
+        if(value!=percent){
+            percentage=value<0?"":value+"%";
+            numberX=401-label.measureText(percentage);
+        }
         kind=icon;percent=value;title=heading;bodyText=message;
-        percentage=value<0?"":value+"%";
         preparePlate();
         setContentDescription(heading+"  "+(value<0?message:percentage));
         invalidate();
@@ -106,11 +128,6 @@ public final class VardenCard extends View {
         p.setStyle(width>0?Paint.Style.STROKE:Paint.Style.FILL);
     }
     private void line(Canvas c,float x,float y,float a,float b){c.drawLine(x,y,a,b,p);}
-    private void text(Canvas c,String s,float x,float y,float size,float width,boolean bold) {
-        label.setTextSize(size);label.setTypeface(bold?medium:Typeface.DEFAULT);
-        label.setColor(bold?Color.WHITE:0xffd0e0f9);
-        c.drawText(TextUtils.ellipsize(s,label,width,TextUtils.TruncateAt.END).toString(),x,y,label);
-    }
     protected void onDraw(Canvas c) {
         if(plate==null)preparePlate();
         if(plate==null)return;
@@ -127,12 +144,11 @@ public final class VardenCard extends View {
             else {c.drawArc(42,40,53,52,-51,102,false,p);c.drawArc(40,35,59,57,-48,96,false,p);}
         }
         if(percent<0){
-            text(c,title,86,bodyText.isEmpty()?53:41,21,319,true);
-            if(!bodyText.isEmpty())text(c,bodyText,86,66,16,319,false);
+            c.drawText(displayTitle,86,bodyText.isEmpty()?53:41,label);
+            if(!bodyText.isEmpty())c.drawText(displayBody,86,66,detail);
         } else {
-            text(c,title,86,41,20,264,true);
-            label.setTypeface(medium);label.setTextSize(20);
-            text(c,percentage,401-label.measureText(percentage),41,20,72,true);
+            c.drawText(displayTitle,86,41,label);
+            c.drawText(percentage,numberX,41,label);
             paint(0x445d87c3,null,7);line(c,90,62,397,62);
             float x=90+307*fraction;
             if(fraction>0){paint(Color.WHITE,level,7);line(c,90,62,x,62);}
@@ -143,9 +159,12 @@ public final class VardenCard extends View {
     public void reveal() {
         if(getVisibility()==VISIBLE&&getAlpha()==1&&!animateOut)return;
         animate().cancel();animateOut=false;
-        if(getVisibility()!=VISIBLE){setAlpha(0f);setTranslationY(-10*scale);}
+        // Text and level are readable in the very first frame; only position animates.
+        // Keep the displacement inside the transparent edge of a SystemUI window.
+        setAlpha(1f);
+        if(getVisibility()!=VISIBLE)setTranslationY(-3*scale);
         setVisibility(VISIBLE);
-        animate().alpha(1).translationY(0).setDuration(155).setInterpolator(new DecelerateInterpolator()).start();
+        animate().translationY(0).setDuration(120).setInterpolator(easing).start();
     }
     private boolean animateOut;
     public void dismiss(Runnable end){
@@ -153,7 +172,10 @@ public final class VardenCard extends View {
         animate().alpha(0).translationY(-5*scale).setDuration(130).withEndAction(()->{hideNow();end.run();}).start();
     }
     public void hideNow(){
-        slide.cancel();animate().cancel();animateOut=false;setVisibility(GONE);
+        slide.cancel();animate().cancel();animateOut=false;
+        // FrameLayout overlay. Keep the measured bounds across shows without
+        // drawing, taking focus or triggering another full parent layout.
+        setVisibility(INVISIBLE);
     }
     protected void onDetachedFromWindow(){hideNow();plate=null;super.onDetachedFromWindow();}
 }
