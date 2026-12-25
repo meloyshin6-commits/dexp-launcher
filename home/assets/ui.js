@@ -535,8 +535,9 @@ function updatePanel(){
  menu('Обновление системы',[
  ['Настройки обновлений',()=>tv.launch('updates'),'sync'],
  ['Проверить хранилище',()=>tv.launch('storage'),'disk'],
+ ['Статус и отмена',()=>tv.launch('update-status'),'info'],
  ['Назад',systemPanel,'back']
- ],drives+'Установкой управляет системный мастер устройства. Открытие настроек не запускает установку.',0,false,systemPanel,'updates')
+ ],drives+'Подготовленное обновление можно отменить до перезагрузки, если это поддерживает Android.',0,false,systemPanel,'updates')
 }
 function timePanel(pos=0){
  menu('Дата, время и язык',[

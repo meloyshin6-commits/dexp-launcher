@@ -12,6 +12,7 @@ final class StageArt extends Drawable {
  private final Shader key,rim,foot;
  StageArt(int n){
   step=n;
+  if(n<0)n=2; // Settings uses the blue studio background without wizard progress.
   key=new RadialGradient(1240,292,1090,
     new int[]{KEY[n],0xff162a56,0xff0a1026,0xff060915},
     new float[]{0,.42f,.79f,1},Shader.TileMode.CLAMP);
@@ -36,6 +37,11 @@ final class StageArt extends Drawable {
   c.drawText("VΛRDEN",108,94,p);
   p.setLetterSpacing(0);p.setFakeBoldText(false);
   p.setColor(0xffdbeaff);p.setTextAlign(Paint.Align.RIGHT);p.setTextSize(22);
+  if(step<0){
+   c.drawText("Обновление системы",1484,94,p);
+   c.restore();
+   return;
+  }
   c.drawText((step+1)+"  /  7",1484,94,p);
   for(int i=0;i<7;i++){
    p.setColor(i==step?Color.WHITE:i<step?0xff86dfff:0x42c7ddff);

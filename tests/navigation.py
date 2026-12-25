@@ -86,7 +86,7 @@ def settings_test(browser,width):
          'stores':{0:'google',1:'com.android.vending',2:'ru.vk.store',3:'accounts'},
          'display':{5:'home'},'timePanel':{0:'clock',1:'locale'},
          'systemPanel':{0:'about',1:'storage',3:'settings'},
-         'updatePanel':{0:'updates',1:'storage'}}
+         'updatePanel':{0:'updates',1:'storage',2:'update-status'}}
  for panel,buttons in routes.items():
   for index,expected in buttons.items():
    result=p.evaluate("()=>{calls.length=0;"+panel+"();for(let i=0;i<"+str(index)+";i++)key('Down');key('Enter');return calls}")

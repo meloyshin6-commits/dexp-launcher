@@ -5,6 +5,9 @@
  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
  <queries><intent><action android:name="com.google.android.intent.action.CONNECT_INPUT"/></intent><package android:name="com.google.android.gms"/><package android:name="com.google.android.gsf.login"/><package android:name="com.android.vending"/><package android:name="studio.varden.tv"/></queries>
  <application android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" android:label="VΛRDEN • Первый запуск" android:allowBackup="false" android:directBootAware="false">
+  <activity android:name=".UpdateStatus" android:exported="true"
+      android:permission="studio.varden.tv.permission.OPEN_UPDATE_STATUS"
+      android:label="Обновление системы" android:excludeFromRecents="true" android:screenOrientation="landscape"/>
   <activity android:name=".FirstRun" android:exported="true" android:excludeFromRecents="true" android:launchMode="singleTask" android:screenOrientation="landscape">
    <intent-filter>
     <action android:name="android.intent.action.MAIN"/>

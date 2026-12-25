@@ -263,6 +263,14 @@ public class Home extends Activity {
    else if(id.equals("about"))systemPage(Settings.ACTION_DEVICE_INFO_SETTINGS);
    else if(id.equals("access"))systemPage(Settings.ACTION_ACCESSIBILITY_SETTINGS);
    else if(id.equals("updates"))systemPage("android.settings.SYSTEM_UPDATE_SETTINGS");
+   else if(id.equals("update-status")){
+    String wizard="studio.varden.setup";
+    PackageManager pm=getPackageManager();
+    if(pm.checkSignatures("android",wizard)!=PackageManager.SIGNATURE_MATCH&&
+       pm.checkSignatures(getPackageName(),wizard)!=PackageManager.SIGNATURE_MATCH)
+      throw new SecurityException();
+    startActivity(new Intent().setClassName(wizard,wizard+".UpdateStatus"));
+   }
    else if(id.equals("google")){
     boolean available=false;
     for(android.accounts.AuthenticatorDescription a:getSystemService(android.accounts.AccountManager.class).getAuthenticatorTypes())

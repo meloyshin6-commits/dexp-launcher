@@ -54,6 +54,7 @@ mkdir -p "$d/tests" "$d/streams"
 if ! command -v ffmpeg >/dev/null; then
  python3 -m pip install --user imageio-ffmpeg==0.6.0
 fi
+SYSTEM_JAR=$(bash tools/system-sdk.sh "$d")
 python3 tests/avc_fixture.py "$d/streams/switch.bin"
 for m in home Setup tests/wizard;do
  args=()
@@ -63,10 +64,12 @@ for m in home Setup tests/wizard;do
  if [ "$m" = tests/wizard ];then args+=(-A "$d/streams");fi
  "$B/aapt2" link -I "$J" --manifest "$m/AndroidManifest.xml" "${args[@]}" -o "$d/$m.apk"
  mkdir "$d/$m"
+ sdk="$J"
  extra=()
+ if [ "$m" = Setup ];then sdk="$SYSTEM_JAR"; extra+=(ota/src/studio/varden/ota/*.java);fi
  if [ "$m" = tests/wizard ];then extra+=(home/src/studio/varden/hud/VardenCard.java);fi
- javac -encoding UTF-8 -source 8 -target 8 -proc:none -bootclasspath "$J:$B/core-lambda-stubs.jar" -d "$d/$m" $(find "$m/src" -name '*.java') "${extra[@]}"
- "$B/d8" --min-api 26 --lib "$J" --output "$d" $(find "$d/$m" -name '*.class')
+ javac -encoding UTF-8 -source 8 -target 8 -proc:none -bootclasspath "$sdk:$B/core-lambda-stubs.jar" -d "$d/$m" $(find "$m/src" -name '*.java') "${extra[@]}"
+ "$B/d8" --min-api 26 --lib "$sdk" --output "$d" $(find "$d/$m" -name '*.class')
  (cd "$d"; zip -q "$m.apk" classes.dex; rm classes.dex)
  "$B/zipalign" -f 4 "$d/$m.apk" "$d/$m-aligned.apk"
  "$B/apksigner" sign --ks "$d/lab.p12" --ks-pass env:CI_SIGN "$d/$m-aligned.apk"
@@ -353,5 +356,21 @@ timeout 40 adb shell input keyevent KEYCODE_F5
 shot 19-signal "studio.varden.tv"
 python3 tests/remote_focus.py lab-shots/{09c-bind,18-probe,19-signal}.png
 echo "PASS Cold boot, zone, home, shortcut persistence and F5 recognition"
+# Open only the status page from Home. This process is not the board's
+# platform wizard. No UpdateEngine access or write should be offered here.
+timeout 40 adb shell input keyevent 4 4
+sleep 1
+timeout 40 adb shell input keyevent 20 20 20 20 20 20 23
+sleep 1
+timeout 40 adb shell input keyevent 20 20 23
+shot 20-updates "Статус и отмена"
+timeout 40 adb shell input keyevent 20 20 23
+shot 21-update-status "Статус недоступен"
+if grep -Fq 'Отменить обновление' "$d/window"; then exit 1; fi
+timeout 40 adb shell input keyevent 20 23
+shot 22-update-recheck "Статус недоступен"
+timeout 40 adb shell input keyevent 4
+shot 23-back "studio.varden.tv"
+echo "PASS Non-platform wizard leaves update unavailable and returns to Home"
 # Do not hide a decoder failure behind passing launcher checks.
 test "$avc_ok" = 1

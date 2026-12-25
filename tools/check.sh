@@ -12,6 +12,7 @@ echo "Compiling against $J"
 
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
+SYSTEM_JAR=$(bash tools/system-sdk.sh "$d")
 python3 tests/tv_audio.py
 bash -n firmware/build.sh
 python3 tests/dz432_build_test.py
@@ -19,12 +20,13 @@ node --check home/assets/ui.js
 node --check home/assets/controls.js
 python3 -m py_compile studio/render.py studio/sounds.py tools/integrate_systemui.py
 mkdir "$d/host"
-javac -encoding UTF-8 -d "$d/host" ota/src/studio/varden/ota/RollbackGate.java tests/GateTest.java
+javac -encoding UTF-8 -d "$d/host" ota/src/studio/varden/ota/*.java tests/GateTest.java tests/PendingUpdateTest.java
 java -cp "$d/host" GateTest
+java -cp "$d/host" PendingUpdateTest
 javac -encoding UTF-8 -d "$d/host" home/src/studio/varden/tv/PosterRequests.java tests/PosterRequestsTest.java
 java -cp "$d/host" studio.varden.tv.PosterRequestsTest
 mkdir "$d/gate"
-javac -encoding UTF-8 -source 8 -target 8 -proc:none -bootclasspath "$J:$B/core-lambda-stubs.jar" -d "$d/gate" ota/src/studio/varden/ota/RollbackGate.java
+javac -encoding UTF-8 -source 8 -target 8 -proc:none -bootclasspath "$J:$B/core-lambda-stubs.jar" -d "$d/gate" ota/src/studio/varden/ota/*.java
 mkdir "$d/panels"
 javac -encoding UTF-8 -source 8 -target 8 -proc:none -bootclasspath "$J:$B/core-lambda-stubs.jar" -d "$d/panels" $(find home/src/studio/varden/hud systemui/src -name '*.java')
 for m in home Setup;do
@@ -52,5 +54,7 @@ print('PASS four uncompressed SoundPool resources')
 PYTHON
  fi
  mkdir "$d/$m"
- javac -encoding UTF-8 -source 8 -target 8 -proc:none -bootclasspath "$J:$B/core-lambda-stubs.jar" -d "$d/$m" $(find "$m/src" -name '*.java')
+ sdk="$J"
+ if [ "$m" = Setup ]; then sdk="$SYSTEM_JAR:$d/gate";fi
+ javac -encoding UTF-8 -source 8 -target 8 -proc:none -bootclasspath "$sdk:$B/core-lambda-stubs.jar" -d "$d/$m" $(find "$m/src" -name '*.java')
 done
