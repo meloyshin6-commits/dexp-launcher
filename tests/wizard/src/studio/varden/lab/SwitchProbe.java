@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicLongArray;
 /** AVD-only foreground playback. No network, launcher assets or real account data. */
 public final class SwitchProbe extends Activity implements SurfaceHolder.Callback {
     static final String TAG="VardenAvTest";
-    static final int PART=45, FRAMES=PART*3;
+    private int rate,part,frames;
     private Thread worker;
     private SurfaceView video;
     private VardenCard card;
@@ -36,12 +36,16 @@ public final class SwitchProbe extends Activity implements SurfaceHolder.Callbac
     private final AtomicLongArray committed=new AtomicLongArray(3);
     private final long[] requested=new long[3], prepared=new long[3], drawing=new long[3];
     private final AtomicLongArray replaced=new AtomicLongArray(3);
-    private final AtomicLongArray renderedAt=new AtomicLongArray(FRAMES);
+    private AtomicLongArray renderedAt;
     private final CountDownLatch lastFrame=new CountDownLatch(1);
     private final AtomicIntegerArray rendered=new AtomicIntegerArray(3);
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         opened=System.nanoTime();
+        rate=getIntent().getIntExtra("fps",30)==60?60:30;
+        part=rate*3/2;
+        frames=part*3;
+        renderedAt=new AtomicLongArray(frames);
         video=new SurfaceView(this);
         video.getHolder().addCallback(this);
         FrameLayout root=new FrameLayout(this);
@@ -182,13 +186,13 @@ public final class SwitchProbe extends Activity implements SurfaceHolder.Callbac
         MediaFormat format=MediaFormat.createVideoFormat(mime,1280,720);
         format.setInteger(MediaFormat.KEY_MAX_WIDTH,1920);
         format.setInteger(MediaFormat.KEY_MAX_HEIGHT,1080);
-        format.setInteger(MediaFormat.KEY_FRAME_RATE,30);
+        format.setInteger(MediaFormat.KEY_FRAME_RATE,rate);
         format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE,1024*1024);
         String adaptive=MediaCodecInfo.CodecCapabilities.FEATURE_AdaptivePlayback;
         format.setFeatureEnabled(adaptive,true);
         String name=new MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(format);
         require(name!=null,"Adaptive AVC decoder not available");
-        try (DataInputStream data=new DataInputStream(getAssets().open("switch.bin"))) {
+        try (DataInputStream data=new DataInputStream(getAssets().open("switch"+rate+".bin"))) {
             format.setByteBuffer("csd-0",ByteBuffer.wrap(read(data)));
             format.setByteBuffer("csd-1",ByteBuffer.wrap(read(data)));
             MediaCodec codec=MediaCodec.createByCodecName(name);
@@ -196,11 +200,11 @@ public final class SwitchProbe extends Activity implements SurfaceHolder.Callbac
                 Log.i(TAG,"Decoder "+name+" softwareOnly="+codec.getCodecInfo().isSoftwareOnly());
                 codec.configure(format,surface,null,0);
                 codec.setOnFrameRenderedListener((decoder,pts,ns)->{
-                    if(pts<0||pts>=FRAMES*1000000L/30)return;
-                    int frame=(int)((pts*30+500000)/1000000);
-                    if(frame>=FRAMES||ns<=0)return;
-                    if(renderedAt.compareAndSet(frame,0,ns))rendered.incrementAndGet(frame/PART);
-                    if(frame==FRAMES-1)lastFrame.countDown();
+                    if(pts<0||pts>=frames*1000000L/rate)return;
+                    int frame=(int)((pts*rate+500000)/1000000);
+                    if(frame>=frames||ns<=0)return;
+                    if(renderedAt.compareAndSet(frame,0,ns))rendered.incrementAndGet(frame/part);
+                    if(frame==frames-1)lastFrame.countDown();
                 },new Handler(Looper.getMainLooper()));
                 codec.start();
                 decode(codec,data);
@@ -215,18 +219,18 @@ public final class SwitchProbe extends Activity implements SurfaceHolder.Callbac
         long base=0;
         int[] counts=new int[3];
         while(!Thread.currentThread().isInterrupted() && SystemClock.elapsedRealtime()<deadline){
-            // Pace input a few frames ahead of the simulated 30 Hz source.
-            if(!sentEnd && (base==0 || System.nanoTime()+130000000L >= base+submitted*1000000000L/30)){
+            // Pace input a few frames ahead of the requested source cadence.
+            if(!sentEnd && (base==0 || System.nanoTime()+130000000L >= base+submitted*1000000000L/rate)){
                 int input=codec.dequeueInputBuffer(5000);
                 if(input>=0){
-                    if(submitted==FRAMES){
-                        codec.queueInputBuffer(input,0,0,FRAMES*1000000L/30,MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                    if(submitted==frames){
+                        codec.queueInputBuffer(input,0,0,frames*1000000L/rate,MediaCodec.BUFFER_FLAG_END_OF_STREAM);
                         sentEnd=true;
                     }else{
                         byte[] packet=read(data);
                         ByteBuffer q=codec.getInputBuffer(input);
                         q.clear();q.put(packet);
-                        codec.queueInputBuffer(input,0,packet.length,submitted*1000000L/30,0);
+                        codec.queueInputBuffer(input,0,packet.length,submitted*1000000L/rate,0);
                         submitted++;
                     }
                 }
@@ -235,16 +239,16 @@ public final class SwitchProbe extends Activity implements SurfaceHolder.Callbac
             if(output<0)continue;
             boolean picture=b.size>0 && (b.flags&MediaCodec.BUFFER_FLAG_CODEC_CONFIG)==0;
             if(picture){
-                int frame=(int)((b.presentationTimeUs*30+500000)/1000000);
+                int frame=(int)((b.presentationTimeUs*rate+500000)/1000000);
                 require(frame==decoded,"Unexpected frame "+frame+" at "+decoded);
-                int seg=frame/PART;
+                int seg=frame/part;
                 MediaFormat out=codec.getOutputFormat(output);
                 int w=out.getInteger("width"),h=out.getInteger("height");
                 if(out.containsKey("crop-right")&&out.containsKey("crop-left"))
                     w=out.getInteger("crop-right")-out.getInteger("crop-left")+1;
                 if(out.containsKey("crop-bottom")&&out.containsKey("crop-top"))
                     h=out.getInteger("crop-bottom")-out.getInteger("crop-top")+1;
-                if(frame%PART==0){
+                if(frame%part==0){
                     Log.i(TAG,"frame="+frame+" size="+w+"x"+h);
                     long queued=System.nanoTime();
                     runOnUiThread(()->preview(seg,queued));
@@ -256,21 +260,44 @@ public final class SwitchProbe extends Activity implements SurfaceHolder.Callbac
             }else codec.releaseOutputBuffer(output,false);
             if((b.flags&MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0)break;
         }
-        require(sentEnd&&decoded==FRAMES&&data.read()==-1,"Decoded "+decoded+" of "+FRAMES);
+        require(sentEnd&&decoded==frames&&data.read()==-1,"Decoded "+decoded+" of "+frames);
         lastFrame.await(2,TimeUnit.SECONDS);
         Log.i(TAG,"Surface callbacks "+rendered.get(0)+"/"+rendered.get(1)+"/"+rendered.get(2));
-        for(int i=0;i<3;i++)require(counts[i]==PART&&rendered.get(i)>0,"No presentation for segment "+i);
+        for(int i=0;i<3;i++)require(counts[i]==part&&rendered.get(i)>0,"No presentation for segment "+i);
         // MediaCodec can deliver many callbacks long after presentation. Compare their
         // original System.nanoTime timestamps to the card active at presentation.
         int[] overlap=new int[3];
-        for(int i=0;i<FRAMES;i++){
-            int seg=i/PART;
+        for(int i=0;i<frames;i++){
+            int seg=i/part;
             long start=committed.get(seg),end=replaced.get(seg),frame=renderedAt.get(i);
             if(start>0&&frame>start&&(end==0||frame<end))overlap[seg]++;
         }
         Log.i(TAG,"Presented after volume / notification / mute commit with player focus "
                 +java.util.Arrays.toString(overlap));
         for(int i=0;i<3;i++)require(overlap[i]>0,"No overlap with TV card for segment "+i);
-        Log.i(TAG,"PASS "+decoded+" ordered frames 720p -> 1080p -> 720p in one decoder");
+        // These are MediaCodec surface callbacks, not HDMI scanout. Missing
+        // callbacks must not silently turn into an apparently smooth frame rate.
+        int missing=0,late=0,nonIncreasing=0,measured=0;
+        long[] intervals=new long[frames-1];
+        for(int i=0;i<frames;i++){
+            long now=renderedAt.get(i);
+            if(now==0){missing++;continue;}
+            if(i==0||renderedAt.get(i-1)==0)continue;
+            long dt=now-renderedAt.get(i-1);
+            if(dt<=0){nonIncreasing++;continue;}
+            intervals[measured++]=dt;
+            if(dt*rate>1500000000L)late++;
+        }
+        java.util.Arrays.sort(intervals,0,measured);
+        long p95=measured==0?-1:intervals[(measured*95+99)/100-1]/1000;
+        long max=measured==0?-1:intervals[measured-1]/1000;
+        Log.i(TAG,"Cadence fps="+rate+" missing="+missing+" nonIncreasing="+nonIncreasing
+                +" intervals="+measured+" over1.5x="+late+" p95us="+p95+" maxUs="+max
+                +" switchUpUs="+gapAt(part)+" switchDownUs="+gapAt(2*part));
+        Log.i(TAG,"PASS "+decoded+" ordered frames 720p -> 1080p -> 720p in one decoder at input "+rate+" fps");
+    }
+    private long gapAt(int frame){
+        long a=renderedAt.get(frame-1),b=renderedAt.get(frame);
+        return a>0&&b>a?(b-a)/1000:-1;
     }
 }

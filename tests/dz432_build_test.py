@@ -48,6 +48,18 @@ class BoardTests(unittest.TestCase):
             with patch.object(board,"patch",return_value={}):
                 self.assertTrue(board.inspect_source(self.root,bad))
 
+    def test_early_foreign_product(self):
+        self.stage_files()
+        with patch.object(board,"patch",return_value={}):
+            for key,value in (("PRODUCT_MODEL","QUAD-CORE H618 p2"),("TARGET_BOARD_IC","h616")):
+                self.write(self.base,"  "+key+" := "+value+" # not the DZ-432\n")
+                with self.assertRaisesRegex(ValueError,"Incompatible "+key):
+                    board.prepare(self.root,self.base)
+                self.assertFalse((self.root/board.MODULE).exists())
+                self.assertEqual((self.root/board.UI/"Android.bp").read_text(),"fixture\n")
+            self.write(self.base,"PRODUCT_MODEL := $(VENDOR_MODEL)\nTARGET_BOARD_IC := h618\n")
+            self.assertFalse(board.inspect_source(self.root,self.base))
+
     def test_prepare_and_repeat(self):
         self.stage_files()
         with patch.object(board,"patch",return_value={"Android.bp":"staged\n"}):
@@ -199,6 +211,18 @@ m(){
         self.assertFalse(r["usb_ready"])
         self.assertEqual(r["restore"],"untested")
         self.assertEqual(r["signature"],"unverified")
+
+    def test_runtime_snapshot_properties(self):
+        vendor="ro.product.vendor.model=DZ-432\nro.product.vendor.device=lab\n"
+        for prop in ("ro.virtual_ab.enabled","ro.virtual_ab.compression.enabled"):
+            for value in ("true","maybe"):
+                result=self.stage_zip({"VENDOR/build.prop":vendor+prop+"="+value})
+                self.assertIn("Inconsistent snapshot property: "+prop,result["issues"])
+        report=self.stage_zip({"VENDOR/build.prop":vendor+"ro.virtual_ab.enabled=true",
+            "META/dynamic_partitions_info.txt":"virtual_ab=true","SYSTEM/bin/bootctl":b"fixture"})
+        self.assertFalse(report["issues"])
+        self.assertTrue(report["return_path"]["bootctl_present"])
+        self.assertFalse(report["return_path"]["fallback_tested"])
 
     def test_incomplete_return_path(self):
         vendor="VENDOR/etc/vintf/manifest.xml"

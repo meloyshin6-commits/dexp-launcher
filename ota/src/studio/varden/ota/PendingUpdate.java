@@ -9,7 +9,7 @@ import java.util.function.BooleanSupplier;
  */
 public final class PendingUpdate {
     public enum Status { IDLE, PENDING_REBOOT, BUSY, UNAVAILABLE }
-    public enum Result { CANCELLED, NOT_SENT, UNCONFIRMED }
+    public enum Result { IDLE_REPORTED, NOT_SENT, UNCONFIRMED }
 
     public interface Engine {
         Status read();
@@ -47,6 +47,6 @@ public final class PendingUpdate {
             // The remote service might have committed before losing the response.
             return Result.UNCONFIRMED;
         }
-        return read() == Status.IDLE ? Result.CANCELLED : Result.UNCONFIRMED;
+        return read() == Status.IDLE ? Result.IDLE_REPORTED : Result.UNCONFIRMED;
     }
 }

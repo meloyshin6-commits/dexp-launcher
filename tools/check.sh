@@ -20,9 +20,10 @@ node --check home/assets/ui.js
 node --check home/assets/controls.js
 python3 -m py_compile studio/render.py studio/sounds.py tools/integrate_systemui.py
 mkdir "$d/host"
-javac -encoding UTF-8 -d "$d/host" ota/src/studio/varden/ota/*.java tests/GateTest.java tests/PendingUpdateTest.java
+javac -encoding UTF-8 -d "$d/host" ota/src/studio/varden/ota/*.java tests/GateTest.java tests/PendingUpdateTest.java tests/BootReportTest.java
 java -cp "$d/host" GateTest
 java -cp "$d/host" PendingUpdateTest
+java -cp "$d/host" BootReportTest
 javac -encoding UTF-8 -d "$d/host" home/src/studio/varden/tv/PosterRequests.java tests/PosterRequestsTest.java
 java -cp "$d/host" studio.varden.tv.PosterRequestsTest
 mkdir "$d/gate"

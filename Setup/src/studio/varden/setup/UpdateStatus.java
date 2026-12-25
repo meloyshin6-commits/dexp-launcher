@@ -13,6 +13,7 @@ import android.widget.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import studio.varden.ota.PendingUpdate;
+import studio.varden.ota.BootReport;
 
 /** The system wizard owns confirmation. Home can only open the status screen. */
 public final class UpdateStatus extends Activity {
@@ -21,7 +22,7 @@ public final class UpdateStatus extends Activity {
     private LinearLayout body;
     private Illustration art;
     private float unit;
-    private boolean asking;
+    private boolean asking, inspecting;
     private PendingUpdate review;
 
     @Override protected void onCreate(Bundle saved) {
@@ -57,7 +58,7 @@ public final class UpdateStatus extends Activity {
         super.onDestroy();
     }
     @Override public void onBackPressed() {
-        if (asking) check(); else finish();
+        if (asking || inspecting) check(); else finish();
     }
 
     private boolean supported() {
@@ -73,7 +74,7 @@ public final class UpdateStatus extends Activity {
 
     private void check() {
         int token=++generation;
-        asking=false;
+        asking=inspecting=false;
         review=null;
         page("Проверяем систему","Получаем состояние обновления Android.");
         worker.execute(()->{
@@ -92,6 +93,7 @@ public final class UpdateStatus extends Activity {
                         page("До перезагрузки","Android подготовил новую версию. Пока приставка не перезагрузилась, можно оставить текущую систему.");
                         button("Назад",this::finish);
                         button("Отменить обновление",this::confirm);
+                        button("Проверить загрузку",this::inspectBoot);
                         break;
                     case IDLE:
                         result("Нет отложенных обновлений","Android не сообщает о подготовленном переходе. Восстановление после установки требует совместимого заводского образа.");
@@ -123,11 +125,16 @@ public final class UpdateStatus extends Activity {
         page("Проверяем отмену","Дождись ответа Android. Не выключай приставку.");
         worker.execute(()->{
             PendingUpdate.Result outcome=session.cancel(true,()->generation==token);
+            boolean currentSelected=outcome==PendingUpdate.Result.IDLE_REPORTED
+                    && generation==token && readBoot().stayingOnCurrentSlot();
             runOnUiThread(()->{
                 if (generation!=token) return;
                 switch (outcome) {
-                    case CANCELLED:
-                        result("Переход отменён","Служба Android подтвердила отмену подготовленного обновления. Текущая версия сохранена.");
+                    case IDLE_REPORTED:
+                        if(currentSelected)
+                            result("Переход отменён","Android завершил отмену. Загрузчик выбрал текущий слот для следующего запуска.");
+                        else
+                            result("Проверь загрузку","Служба обновлений завершила операцию. Выбор текущего слота для следующего запуска не подтверждён. Пока не перезагружай приставку.");
                         break;
                     case NOT_SENT:
                         result("Запрос не отправлен","Статус изменился или недоступен. Проверь его ещё раз.");
@@ -135,6 +142,54 @@ public final class UpdateStatus extends Activity {
                     default:
                         result("Отмена не подтверждена","Не перезагружай приставку, пока не проверишь состояние в системном мастере обновлений.");
                 }
+            });
+        });
+    }
+
+    private BootReport readBoot() {
+        boolean platform=false;
+        try { platform=supported(); } catch (RuntimeException | LinkageError denied) {}
+        return new BootReport(new BootReader(platform));
+    }
+
+    private static String slotName(int slot) {
+        return slot==0 ? "A" : slot==1 ? "B" : "нет данных";
+    }
+    private void inspectBoot() {
+        int token=++generation;
+        inspecting=true;
+        review=null;
+        page("Проверяем загрузку","Читаем параметры Android и загрузчика. Разделы не изменяются.");
+        worker.execute(()->{
+            BootReport report=readBoot();
+            runOnUiThread(()->{
+                if(token!=generation)return;
+                String scheme, merge;
+                switch(report.scheme){
+                    case VIRTUAL: scheme="Virtual A/B";break;
+                    case PHYSICAL: scheme="Обычная A/B";break;
+                    case AB_UNKNOWN: scheme="A/B, тип не определён";break;
+                    case CONFLICT: scheme="Показания расходятся";break;
+                    default: scheme="Нет данных о схеме обновлений";
+                }
+                switch(report.merge){
+                    case MERGING: merge="идёт объединение";break;
+                    case SNAPSHOTTED: merge="подготовлены";break;
+                    case CANCELLED: merge="объединение прервано";break;
+                    case NONE: merge="нет активных снимков";break;
+                    default: merge="нет данных";
+                }
+                page("Загрузка и возврат",scheme+"\nТекущий слот — "+slotName(report.current)
+                        +"\nСледующий запуск — "+slotName(report.next)
+                        +"\nСнимки — "+merge+"\nРабочий слот — "
+                        +(report.confirmed?"подтверждён":"не подтверждён"));
+                String advice=report.conflict?"Проверь состояние ещё раз. Выбор слота не подтверждён." :
+                    report.merge==BootReport.Merge.MERGING?"Дождись окончания объединения. Не выключай питание." :
+                    report.scheme==BootReport.Scheme.VIRTUAL?"После объединения снимков прежняя версия может быть недоступна." :
+                    "Второй слот сам по себе не гарантирует возврат.";
+                text(advice+" Восстановление DEXP с внешнего носителя не проверено.",1.48f,0xffd5e1fa,false);
+                button("Назад",this::check);
+                button("Обновить данные",this::inspectBoot);
             });
         });
     }
@@ -156,6 +211,7 @@ public final class UpdateStatus extends Activity {
         page(title,message);
         button("Назад",this::finish);
         button("Проверить снова",this::check);
+        button("Проверить загрузку",this::inspectBoot);
     }
     private void style(Button b,boolean focused){
         GradientDrawable bg=new GradientDrawable(GradientDrawable.Orientation.TL_BR,focused?
@@ -176,6 +232,6 @@ public final class UpdateStatus extends Activity {
         LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(px(35),px(4.65f));
         params.topMargin=px(.85f);
         body.addView(b,params);
-        if(body.getChildCount()==3)b.requestFocus();
+        if(body.findFocus()==null)b.requestFocus();
     }
 }

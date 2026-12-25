@@ -11,14 +11,19 @@ if not ffmpeg:
     import imageio_ffmpeg
     ffmpeg=imageio_ffmpeg.get_ffmpeg_exe()
 
+rate=int(sys.argv[2]) if len(sys.argv)>2 else 30
+if rate not in (30,60):
+    raise ValueError('Expected 30 or 60 fps')
+count=rate*3//2
+
 def block(width, height):
     raw=subprocess.check_output([ffmpeg,'-hide_banner','-loglevel','error','-f','lavfi',
-        '-i',f'testsrc2=size={width}x{height}:rate=30','-frames:v','45','-an',
+        '-i',f'testsrc2=size={width}x{height}:rate={rate}','-frames:v',str(count),'-an',
         '-pix_fmt','yuv420p','-c:v','libx264','-preset','ultrafast','-crf','30',
-        '-threads','2','-x264-params','keyint=60:bframes=0:repeat-headers=1:aud=1',
+        '-threads','2','-x264-params','keyint=120:bframes=0:repeat-headers=1:aud=1',
         '-f','h264','pipe:1'])
     starts=[m.start() for m in re.finditer(rb'\x00\x00\x00\x01\x09',raw)]+[len(raw)]
-    assert len(starts)==46 and starts[0]==0, 'Expected 45 access units'
+    assert len(starts)==count+1 and starts[0]==0, f'Expected {count} access units'
     frames=[raw[i:j] for i,j in zip(starts, starts[1:])]
     # Preserve parameter sets and the key frame in each in-band resolution switch.
     headers=[b'\x00\x00\x00\x01'+n for n in re.split(rb'\x00\x00\x00?\x01',frames[0]) if n]
@@ -35,4 +40,4 @@ with dest.open('wb') as out:
         assert 0<len(unit)<1024*1024
         out.write(struct.pack('>I',len(unit)))
         out.write(unit)
-print('AVC fixture 45 + 45 + 45 frames,',dest.stat().st_size,'bytes')
+print(f'AVC fixture {rate} fps {count} + {count} + {count} frames,',dest.stat().st_size,'bytes')

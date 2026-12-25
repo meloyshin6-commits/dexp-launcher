@@ -30,7 +30,7 @@ public final class PendingUpdateTest {
                     boolean send=yes && visible && before==Status.PENDING_REBOOT
                             && recheck==Status.PENDING_REBOOT;
                     Result expected=!send ? Result.NOT_SENT :
-                            (after==Status.IDLE?Result.CANCELLED:Result.UNCONFIRMED);
+                            (after==Status.IDLE?Result.IDLE_REPORTED:Result.UNCONFIRMED);
                     check(session.cancel(yes,()->visible)==expected);
                     check(session.cancel(true,()->true)==Result.NOT_SENT);
                     check(f.resets==(send?1:0));

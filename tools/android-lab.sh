@@ -55,7 +55,9 @@ if ! command -v ffmpeg >/dev/null; then
  python3 -m pip install --user imageio-ffmpeg==0.6.0
 fi
 SYSTEM_JAR=$(bash tools/system-sdk.sh "$d")
-python3 tests/avc_fixture.py "$d/streams/switch.bin"
+for fps in 30 60; do
+ python3 tests/avc_fixture.py "$d/streams/switch$fps.bin" "$fps"
+done
 for m in home Setup tests/wizard;do
  args=()
  if [ -d "$m/res" ];then "$B/aapt2" compile --dir "$m/res" -o "$d/$m.zip";args+=("$d/$m.zip");fi
@@ -151,9 +153,12 @@ shot(){
 # Fresh app process per run, same boot. Include the very first run. A later
 # success must not conceal a failure or count log lines from a previous process.
 avc_ok=1
-for trial in 1 2 3; do
- echo "AVC overlay trial $trial"
- timeout 40 adb shell am start -W -n studio.varden.lab/.SwitchProbe
+for trial in 1 2 3 4; do
+ fps=30
+ if [[ $trial == 4 ]]; then fps=60; fi
+ expected=$((fps * 9 / 2))
+ echo "AVC overlay trial $trial, $fps fps input"
+ timeout 40 adb shell am start -W -n studio.varden.lab/.SwitchProbe --ei fps "$fps"
  pid=$(value pidof studio.varden.lab)
  [[ "$pid" =~ ^[0-9]+$ ]]
  for try in $(seq 1 43); do
@@ -162,7 +167,8 @@ for trial in 1 2 3; do
   if grep -Eq 'PASS|FAIL' "$d/stream-$trial.log";then break;fi
  done
  cat "$d/stream-$trial.log"
- if ! grep -Fq 'PASS 135 ordered frames' "$d/stream-$trial.log" ||
+ if ! grep -Fq "PASS $expected ordered frames" "$d/stream-$trial.log" ||
+    ! grep -Fq "Cadence fps=$fps " "$d/stream-$trial.log" ||
     grep -Fq 'FAIL' "$d/stream-$trial.log";then avc_ok=0;fi
  timeout 40 adb shell am force-stop studio.varden.lab
 done
@@ -369,6 +375,15 @@ shot 21-update-status "Статус недоступен"
 if grep -Fq 'Отменить обновление' "$d/window"; then exit 1; fi
 timeout 40 adb shell input keyevent 20 23
 shot 22-update-recheck "Статус недоступен"
+timeout 40 adb shell input keyevent 20 20 23
+shot 22a-boot "Загрузка и возврат"
+grep -Fq "Восстановление DEXP" "$d/window"
+grep -Fq "Следующий запуск — нет данных" "$d/window"
+if grep -Fq 'Переход отменён' "$d/window"; then exit 1; fi
+timeout 40 adb shell input keyevent 20 23
+shot 22b-boot-refresh "Загрузка и возврат"
+timeout 40 adb shell input keyevent 4
+shot 22c-status "Статус недоступен"
 timeout 40 adb shell input keyevent 4
 shot 23-back "studio.varden.tv"
 echo "PASS Non-platform wizard leaves update unavailable and returns to Home"
