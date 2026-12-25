@@ -76,6 +76,7 @@ function service(m){return (brands[m.service]||[])[0]||m.provider||''}
 function networkChanged(){
  if(!active)return;let next=tv.online();if(next===connected)return;
  connected=next;sys=details();slide=0;if(!next&&view){zone='dock';view=0}syncFeeds();if(modal&&modal.search)findScreen(0);
+ if(modal?.panel==='settings')settings(modal.pos,true);
  if(next)tv.reload();
  if(!prefs.hideNetwork&&!['learn','probe'].includes(modal?.panel))
   note(next?'Интернет подключён':'Нет интернета',next?'Обновляем подборки':'Приложения доступны на главной',next?1:2,true);
@@ -350,6 +351,7 @@ function runTimers(){
  if(active){timeTask=setInterval(clock,15000);netTask=setInterval(networkChanged,4000)}
 }
 function pauseUI(){
+ lastHorizontal=-Infinity;$('footer').classList.remove('repeating');
  if(shelfFrame!==null){cancelAnimationFrame(shelfFrame);shelfFrame=null}
  active=false;clearInterval(timeTask);clearInterval(netTask);clearInterval(rotate);
  clearTimeout(dialTimer);clearTimeout(previewTask);clearTimeout(delay);artSeq++;recentPreviews.clear();
@@ -407,7 +409,7 @@ let previewTask;
 function closeMenu(){
  if(modal?.panel==='sound'&&tv.clearCard)tv.clearCard();
  clearTimeout(previewTask);clearTimeout(dialTimer);recentPreviews.clear();modal=null;$('#layer').innerHTML='';
- $('#layer').classList.remove('studio')
+ $('#layer').classList.remove('studio');document.body.classList.remove('inSettings')
 }
 // Shared local Blender renders. An app name or remote feed cannot select a path.
 const panels={
@@ -422,7 +424,7 @@ function previewScene(){
  if(!m||!m.panel)return;
  const list=panels[m.panel],name=list[m.pos]||list[0],root=$('#layer');
  if(!m.showcase){
-  root.classList.add('studio');
+  root.classList.add('studio');document.body.classList.add('inSettings');
   m.showcase=el('div','showcase');m.showcase.setAttribute('aria-hidden','true');
   m.caption=el('div','caption');m.showcase.appendChild(m.caption);root.prepend(m.showcase)
  }
@@ -447,11 +449,17 @@ function previewScene(){
    m.showcase.dataset.art=name;highlightRemote(m)
   };
   if(recentPreviews.has(name))return show(recentPreviews.get(name));
+  // A cold WebView can receive several keys before the first WebP decodes.
+  // A live request for the current selection already has a completion handler.
+  if(m.loading===name)return;
+  m.loading=name;
   const img=new Image();img.alt='';img.decoding='async';
-  img.onload=()=>{img.onload=null;show(img)};
+  const done=()=>{if(m.loading===name)m.loading=null;img.onload=img.onerror=null};
+  img.onerror=done;
+  img.onload=()=>{done();show(img)};
   img.src=(location.protocol==='file:'?'../../Setup/assets/':'')+'intro/'+name+'.webp'
  };
- if(m.image)previewTask=setTimeout(reveal,rapid?145:75);else reveal()
+ if(m.image||rapid)previewTask=setTimeout(reveal,rapid?145:75);else reveal()
 }
 function showPanel(s,title){
  s.tabIndex=-1;s.setAttribute('role','dialog');s.setAttribute('aria-modal','true');s.setAttribute('aria-label',title);
@@ -509,7 +517,7 @@ function stores(){
 function settings(pos=0,fromStatus=false){
  if(!fromStatus&&tv.requestSystem)tv.requestSystem();
  sys=details();
- menu('Настройки',[
+ const items=[
  ['Сеть и интернет',()=>tv.launch('wifi'),'wifi',connected?(sys.network||'В сети'):'Офлайн'],
  ['Пульты и Bluetooth',()=>remotes(),'bt'],
  ['Экран и звук',av,'tv',sys.mode],
@@ -519,7 +527,22 @@ function settings(pos=0,fromStatus=false){
  ['Дата, время и язык',timePanel,'clock',$('#time').textContent],
  ['Система',systemPanel,'gear',sys.name],
  ['Все настройки Android',()=>tv.launch('settings'),'more']
- ],'VΛRDEN TV   ·   0.11   /   Разработка',Number.isInteger(pos)?pos:0,false,null,'settings')
+ ];
+ // Keep the drawer, focus and illustration while a slow system query finishes.
+ if(modal?.panel==='settings'&&modal.pos===pos){
+  const buttons=$('.drawer').querySelectorAll('button');
+  items.forEach((item,i)=>{
+   let value=buttons[i].querySelector('span');
+   if(!item[3]){if(value)value.remove();return}
+   if(!value){
+    value=el('span');buttons[i].insertBefore(value,buttons[i].lastChild)
+   }
+   writeLabel(value,item[3])
+  });
+  modal.items=items;
+  return
+ }
+ menu('Настройки',items,'VΛRDEN TV   ·   0.11   /   Разработка',Number.isInteger(pos)?pos:0,false,null,'settings')
 }
 function av(pos=0){menu('Экран и звук',[
  ['Изображение',()=>tv.launch('screen'),'tv'],['Звуковой выход',()=>tv.launch('sound'),'audio'],
@@ -632,8 +655,15 @@ nav.forEach(([k,fn])=>{let t=el('button');t.innerHTML=icon(k);t.onclick=fn;$('as
 $('#gear').setAttribute('aria-label','Настройки');
 $('#find').setAttribute('aria-label','Поиск');
 $('#gear').innerHTML=icon('gear');$('#gear').onclick=()=>settings();$('#find').innerHTML=icon('find');$('#find').onclick=search;
+let lastHorizontal=-Infinity;
 function key(k){
  if(!active)return;
+ if(!modal){
+  const moving=(zone==='row'||zone==='dock')&&(k==='Left'||k==='Right');
+  const now=performance.now();
+  $('footer').classList.toggle('repeating',moving&&now-lastHorizontal<180);
+  lastHorizontal=moving?now:-Infinity
+ }
  if(tv.cue&&!prefs.silentKeys){
   if(k==='Escape')tv.cue(2);
   else if(k==='Enter'||k==='Menu'||k==='Settings'){

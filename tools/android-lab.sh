@@ -329,6 +329,7 @@ timeout 40 adb shell 'for pass in 1 2 3; do input keyevent 22 22 21 21; input ke
 timeout 40 adb shell dumpsys gfxinfo studio.varden.tv framestats > "$d/frames"
 grep -E 'Total frames rendered|Janky frames:|percentile:' "$d/frames" | head -8 || true
 grep -E 'Number (Missed Vsync|High input latency|Slow UI thread|Slow bitmap uploads|Slow issue draw commands|Frame deadline missed)' "$d/frames" | head -8 || true
+python3 tests/menu_frames.py "$d/frames"
 shot 13-browse "studio.varden.tv"
 # Full stop and cold relaunch of the same AVD. No startActivity or Home key
 # after start_avd. The saved shortcuts and selected zone must survive.

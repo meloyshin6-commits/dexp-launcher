@@ -14,6 +14,7 @@ d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 SYSTEM_JAR=$(bash tools/system-sdk.sh "$d")
 python3 tests/tv_audio.py
+python3 tests/menu_frames.py --test
 bash -n firmware/build.sh
 python3 tests/dz432_build_test.py
 node --check home/assets/ui.js
@@ -26,6 +27,8 @@ java -cp "$d/host" PendingUpdateTest
 java -cp "$d/host" BootReportTest
 javac -encoding UTF-8 -d "$d/host" home/src/studio/varden/tv/PosterRequests.java tests/PosterRequestsTest.java
 java -cp "$d/host" studio.varden.tv.PosterRequestsTest
+javac -encoding UTF-8 -d "$d/host" home/src/studio/varden/tv/ActiveDownloads.java tests/ActiveDownloadsTest.java
+java -cp "$d/host" studio.varden.tv.ActiveDownloadsTest
 mkdir "$d/gate"
 javac -encoding UTF-8 -source 8 -target 8 -proc:none -bootclasspath "$J:$B/core-lambda-stubs.jar" -d "$d/gate" ota/src/studio/varden/ota/*.java
 mkdir "$d/panels"

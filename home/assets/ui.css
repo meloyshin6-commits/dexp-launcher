@@ -221,3 +221,9 @@ aside button{margin:.86vw 0}
 #notice{background:linear-gradient(145deg,#293b59,#111c34);z-index:11}
 .showcase[data-art="sound"]{--light:#278cfa60}
 .showcase[data-art="sound"] img{top:16%;max-height:60%}
+
+/* The studio background is fully opaque. Keep the dock and its textures
+   mounted, but exclude the covered gradients and reflections from paint. */
+body.inSettings > :is(#scene,#veil,header,#identity,aside,#hero,footer){visibility:hidden}
+#layer.studio{contain:strict}
+footer.repeating .tile,footer.repeating .card{transition:none}

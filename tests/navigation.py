@@ -148,6 +148,45 @@ def studio_test(browser,width):
  p.close()
  print('PASS',width,'offline artwork, rapid input, clock, time zone and panel close')
 
+def cold_settings_test(browser,width):
+ p=browser.new_page(viewport={"width":width,"height":width*9//16})
+ errors=[]
+ p.on("pageerror",lambda e:errors.append(str(e)))
+ p.add_init_script(MOCK+"net=false;prefsData=JSON.stringify({fixed:true});")
+ p.goto((ROOT/'home/assets/index.html').as_uri())
+ p.evaluate("""()=>{
+  window.previewLoads=[];
+  const real=window.Image;
+  window.Image=function(){
+   const img=new real();
+   Object.defineProperty(img,'src',{set(url){previewLoads.push({img,url})}});
+   return img
+  };
+  key('Right');key('Right');
+  if(!document.querySelector('footer.repeating')||
+     getComputedStyle($('footer .focus')).transitionDuration!=='0s')throw Error('Repeated zoom');
+  key('Settings');
+  window.drawer=$('.drawer');
+  if(getComputedStyle($('footer')).visibility!=='hidden')throw Error('Covered shelf painted');
+  for(let i=0;i<7;i++)key('Down');
+  TV.system=()=>JSON.stringify({name:'New TV',mode:'1080p',tz:'Europe/Samara'});
+  statusChanged();
+  if(modal.pos!==7||$('.drawer')!==drawer||$('.drawer .focus span').textContent!=='New TV'||
+     !drawer.textContent.includes('1080p'))throw Error('Recreated menu or stale value');
+ }""")
+ p.wait_for_timeout(275)
+ assert p.evaluate("""()=>{
+  if(previewLoads.length!==2||!previewLoads[0].url.endsWith('wifi.webp')||
+      !previewLoads[1].url.endsWith('gear.webp'))return false;
+  previewLoads[1].img.onload();previewLoads[0].img.onload();
+  if(modal.image!==previewLoads[1].img||modal.artName!=='gear')return false;
+  key('Escape');
+  return getComputedStyle($('footer')).visibility==='visible'&&!document.body.classList.contains('inSettings')
+ }"""),'Cold settings loaded skipped images or showed an old response'
+ assert not errors,errors
+ p.close()
+ print('PASS',width,'cold settings, 7 arrows, 2 image requests, live labels and visible Home after Back')
+
 def remote_test(browser,width):
  p=browser.new_page(viewport={"width":width,"height":int(width*9/16)},reduced_motion="reduce")
  errors=[]
@@ -514,6 +553,7 @@ if __name__=="__main__":
  with sync_playwright() as pw:
   b=pw.chromium.launch(executable_path=os.getenv('CHROME','/usr/bin/chromium'),args=['--disable-gpu'])
   for w in [1280,1920]:
+   cold_settings_test(b,w)
    feedback_test(b,w)
    test(b,w)
    settings_test(b,w)

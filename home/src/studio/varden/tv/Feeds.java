@@ -11,12 +11,13 @@ import org.json.*;
 final class Feeds {
  final SharedPreferences cache;
  final File dir;
- private volatile int generation;
- private volatile boolean active;
- synchronized void setActive(boolean on){
-  if(active!=on){generation++;active=on;}
+ private final ActiveDownloads downloads=new ActiveDownloads();
+ private final java.util.concurrent.locks.ReentrantLock trimming=new java.util.concurrent.locks.ReentrantLock();
+ void setActive(boolean on){
+  Runnable cancel=downloads.setActive(on);
+  if(cancel!=null)worker(cancel).start();
  }
- private boolean current(int ticket){return active&&generation==ticket&&!Thread.currentThread().isInterrupted();}
+ private boolean current(int ticket){return downloads.current(ticket);}
  static Thread worker(Runnable work){
   return new Thread(()->{
    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
@@ -40,8 +41,11 @@ final class Feeds {
   HttpURLConnection c=(HttpURLConnection)new URL(address).openConnection();
   c.setConnectTimeout(8500);c.setReadTimeout(15000);c.setInstanceFollowRedirects(false);
   c.setRequestProperty("Accept-Language","ru-RU,ru;q=0.9");
+  if(!downloads.register(ticket,c))throw new InterruptedIOException();
   try{
+   if(!current(ticket))throw new InterruptedIOException();
    if(c.getResponseCode()!=200)throw new IOException();
+   if(!current(ticket))throw new InterruptedIOException();
    try(InputStream in=c.getInputStream()){
     byte[] b=new byte[16384];int n,total=0;
     while((n=in.read(b))!=-1){
@@ -50,7 +54,7 @@ final class Feeds {
      out.write(b,0,n);
     }
    }
-  }finally{c.disconnect();}
+  }finally{downloads.finish(c);}
  }
  String snapshot(){
   JSONObject data=new JSONObject();
@@ -63,7 +67,7 @@ final class Feeds {
  long last;
  final boolean[] running=new boolean[4];
  synchronized void update(boolean force){
-  final int ticket=generation;
+  final int ticket=downloads.generation();
   long now=System.currentTimeMillis();if(!current(ticket)||pool.isShutdown()||(force&&now>=last&&now-last<5000))return;
   if(force)last=now;
   for(int k=0;k<4;k++){
@@ -99,19 +103,24 @@ final class Feeds {
     }catch(Exception ignored){}finally{synchronized(Feeds.this){
      running[i]=false;
      // A fast round trip through another app may have interrupted this refresh.
-     if(active&&ticket!=generation)update(false);
+     if(ticket!=downloads.generation())update(false);
     }}
    });
   }
-  pool.execute(()->{if(current(ticket))trim();});
+  pool.execute(()->trim(ticket));
  }
- synchronized void trim(){
+ // Filesystem work must never hold the monitor used by foreground refresh.
+ private void trim(int ticket){
+  if(!current(ticket)||!trimming.tryLock())return;
+  try{
    File[] files=dir.listFiles();if(files==null)return;
    Arrays.sort(files,(a,b)->Long.compare(b.lastModified(),a.lastModified()));
    long bytes=0;for(File f:files){
+    if(!current(ticket))return;
     if(f.getName().endsWith(".tmp")){if(System.currentTimeMillis()-f.lastModified()>3600000)f.delete();continue;}
     if((bytes+=f.length())>48000000)f.delete();
    }
+  }finally{trimming.unlock();}
  }
  static boolean valid(String s){
   try{URL u=new URL(s);String h=u.getHost();
@@ -122,7 +131,7 @@ final class Feeds {
      h.endsWith(".vkusercdn.ru")||h.endsWith(".vk.com")||h.endsWith(".start.ru"));
   }catch(Exception e){return false;}
  }
- WebResourceResponse art(String path){return art(path,generation,false);}
+ WebResourceResponse art(String path){return art(path,downloads.generation(),false);}
  private boolean storePoster(String address,File file,int ticket)throws Exception{
   // Stream to disk, then sample the JPEG. Avoid keeping both a 7 MB buffer
   // and a second copy of the encoded photo next to the decoded bitmap.
@@ -159,7 +168,7 @@ final class Feeds {
      if(!current(ticket))return false;
      if(file.isFile()&&(!renew||System.currentTimeMillis()-file.lastModified()<=86400000L))return true;
      if(!storePoster(address,file,ticket))return false;
-     if(!prefetch.isShutdown())prefetch.execute(this::trim);
+     if(!prefetch.isShutdown())prefetch.execute(()->trim(ticket));
      return true;
     });
     // FutureTask runs the loader only once. Other callers wait without
