@@ -34,7 +34,8 @@ public final class VardenCard extends View {
     private String displayTitle="",displayBody="";
     private float numberX;
     private int accent=-1;
-    private Bitmap plate;
+    private Bitmap plate,composite;
+    private boolean dirty=true;
 
     public VardenCard(Context c) {
         super(c);
@@ -85,9 +86,9 @@ public final class VardenCard extends View {
         paint(Color.WHITE,rim,1.3f);c.drawRoundRect(body,27,27,p);
         paint(Color.WHITE,disc,0);c.drawCircle(45,46,25,p);
         paint(0x80e8ffff,null,1);c.drawCircle(45,46,25,p);
-        layer.prepareToDraw();
         plate=layer;
         accent=tone;
+        dirty=true;
     }
     private void update(int icon,String heading,String message,int value) {
         if(kind==icon&&percent==value&&title.equals(heading)&&bodyText.equals(message)
@@ -112,6 +113,7 @@ public final class VardenCard extends View {
         }
         kind=icon;percent=value;title=heading;bodyText=message;
         preparePlate();
+        dirty=true;
         setContentDescription(heading+"  "+(value<0?message:percentage));
         invalidate();
     }
@@ -131,6 +133,25 @@ public final class VardenCard extends View {
     protected void onDraw(Canvas c) {
         if(plate==null)preparePlate();
         if(plate==null)return;
+        // For a one-shot overlay submit one texture instead of individual
+        // gradients, paths, arcs and glyphs while a video surface is active.
+        // During key repeat keep the native sliding knob, without re-uploading
+        // a bitmap for every intermediate position.
+        if(slide.isStarted()){
+            render(c);
+            return;
+        }
+        if(dirty){
+            if(composite==null||composite.getWidth()!=getWidth()||composite.getHeight()!=getHeight()){
+                composite=Bitmap.createBitmap(getWidth(),getHeight(),Bitmap.Config.ARGB_8888);
+                composite.setDensity(Bitmap.DENSITY_NONE);
+            }else composite.eraseColor(Color.TRANSPARENT);
+            render(new Canvas(composite));
+            dirty=false;
+        }
+        c.drawBitmap(composite,0,0,null);
+    }
+    private void render(Canvas c){
         c.drawBitmap(plate,0,0,null);
         c.scale(getWidth()/432f,getHeight()/96f);
         paint(Color.WHITE,null,2.7f);
@@ -177,5 +198,5 @@ public final class VardenCard extends View {
         // drawing, taking focus or triggering another full parent layout.
         setVisibility(INVISIBLE);
     }
-    protected void onDetachedFromWindow(){hideNow();plate=null;super.onDetachedFromWindow();}
+    protected void onDetachedFromWindow(){hideNow();plate=null;composite=null;dirty=true;super.onDetachedFromWindow();}
 }

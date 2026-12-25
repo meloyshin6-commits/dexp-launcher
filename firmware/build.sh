@@ -14,6 +14,7 @@ check_var(){
  fi
 }
 check_var TARGET_PRODUCT varden_dz432
+check_var PRODUCT_MODEL DZ-432
 check_var PLATFORM_SDK_VERSION 31
 check_var AB_OTA_UPDATER true
 check_var PRODUCT_USE_DYNAMIC_PARTITIONS true

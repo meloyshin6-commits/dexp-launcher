@@ -121,6 +121,19 @@ def studio_test(browser,width):
   assert p.evaluate("modal.pos")==i
   if name=="clock":
    assert p.evaluate("!!modal.dial && document.querySelector('#time').textContent==='01:17'")
+ # Moving through Settings, System and Update must not recreate the
+ # full illustration or restart its fade. A resumed clock still ticks.
+ assert p.evaluate("""()=>{
+  const gear=modal.image,stage=modal.showcase;
+  for(let i=0;i<6;i++){
+   key('Up');key('Enter');key('Down');key('Down');key('Enter');
+   if(modal.panel!=='updates'||modal.image!==gear||modal.showcase!==stage)return false;
+   key('Escape');key('Escape');
+   if(modal.panel!=='settings'||modal.image!==gear||modal.pos!==7)return false;
+   key('Down')
+  }
+  return document.querySelectorAll('.showcase img').length===1;
+ }"""),"Repeated system menu rebuilt its shared artwork"
  p.evaluate("key('Up');key('Up');key('Up');key('Down');key('Enter')")
  check_art('clock')
  p.evaluate("key('Down')")

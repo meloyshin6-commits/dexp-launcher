@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 from zipfile import ZipFile, BadZipFile
 from integrate_systemui import patch
 from review_ota import review as inspect_ota
@@ -20,6 +21,62 @@ BASE_FILES = ("build/envsetup.sh", "build/make/core/Makefile",
 IMAGES = ("boot", "vendor_boot", "dtbo", "vbmeta", "system", "vendor")
 ICONS = ("VardenStep.ogg", "VardenSelect.ogg", "VardenBack.ogg")
 MARKER = "firmware/varden_dz432.mk"
+# Any addition to the observed boot partitions and normal logical partitions
+# requires review. In particular never assume that a bootloader is duplicated.
+REVIEWED_PARTS = set(IMAGES) | {"odm","product","system_ext","system_dlkm",
+    "vendor_dlkm","odm_dlkm","vbmeta_system","vbmeta_vendor"}
+
+def boot_control_declarations(z,files):
+    found=[]
+    for path in sorted(files):
+        if not re.fullmatch(r"(?:VENDOR|ODM|VENDOR/odm|SYSTEM/vendor)/etc/vintf/manifest(?:/[^/]+)?\.xml",path):
+            continue
+        xml=read_text(z,path)
+        if "<!DOCTYPE" in xml or "<!ENTITY" in xml:
+            raise ValueError("Unsupported declaration in "+path)
+        try:
+            manifest=ET.fromstring(xml)
+        except ET.ParseError as exc:
+            raise ValueError("Invalid VINTF manifest "+path) from exc
+        if manifest.tag!="manifest" or manifest.get("type")!="device":
+            continue
+        for hal in manifest.findall("hal"):
+            if hal.findtext("name","").strip()!="android.hardware.boot":
+                continue
+            interface=any(i.findtext("name","").strip()=="IBootControl" and
+                          any((x.text or "").strip()=="default" for x in i.findall("instance"))
+                          for i in hal.findall("interface"))
+            fq=any(re.fullmatch(r"(?:@\d+\.\d+::)?IBootControl/default",(x.text or "").strip())
+                   for x in hal.findall("fqname"))
+            if interface or fq:
+                found.append(path)
+    return found
+
+def review_return_path(z,files,misc,parts,issues):
+    dynamic=props(read_text(z,"META/dynamic_partitions_info.txt")) if "META/dynamic_partitions_info.txt" in files else {}
+    for key in ("virtual_ab","virtual_ab_compression","virtual_ab_retrofit"):
+        if key in dynamic and key in misc and dynamic[key]!=misc[key]:
+            issues.append("Conflicting "+key+" flags")
+        if dynamic.get(key,misc.get(key,"false")) not in ("true","false"):
+            issues.append("Unrecognized "+key+" flag")
+    virtual=dynamic.get("virtual_ab",misc.get("virtual_ab"))=="true"
+    compressed=dynamic.get("virtual_ab_compression",misc.get("virtual_ab_compression"))=="true"
+    if not virtual and (compressed or dynamic.get("virtual_ab_retrofit",misc.get("virtual_ab_retrofit"))=="true"):
+        issues.append("Virtual A/B options without Virtual A/B")
+    if len(set(parts))!=len(parts):
+        issues.append("Duplicate entries in A/B partition list")
+    extra=sorted(set(parts)-REVIEWED_PARTS)
+    if extra:
+        issues.append("Unreviewed partition targets: "+", ".join(extra))
+    for path in ("SYSTEM/bin/update_engine","SYSTEM/bin/update_verifier"):
+        if path not in files:
+            issues.append("Missing "+path)
+    declarations=boot_control_declarations(z,files)
+    if not declarations:
+        issues.append("Missing VINTF declaration of IBootControl/default")
+    return {"virtual_ab_declared":virtual,"compression_declared":compressed,
+            "boot_control_declarations":declarations,"unreviewed_partitions":extra,
+            "fallback_tested":False,"independent_restore_tested":False}
 
 def inspect_source(root, base):
     errors = []
@@ -143,6 +200,13 @@ def match_update(report, ota):
         issues.append("Expected an engineering full OTA without source-build requirements")
     if sorted(result.get("partitions",[])) != sorted(report["ab_partitions"]):
         issues.append("OTA: partition set differs from target files")
+    if not result.get("has_dynamic_metadata"):
+        issues.append("OTA: missing dynamic partition metadata")
+    path=report["return_path"]
+    if result.get("snapshot_enabled")!=path["virtual_ab_declared"]:
+        issues.append("OTA: snapshot policy differs from target files")
+    if result.get("vabc_enabled") and not path["compression_declared"]:
+        issues.append("OTA: undeclared snapshot compression")
     for key in ("device","sdk","incremental","fingerprint"):
         if not report.get(key) or report[key]!=result.get(key):
             issues.append("OTA: missing or mismatched "+key)
@@ -166,6 +230,7 @@ def review(target, ota=None):
                     issues.append(k+" not enabled")
             parts=read_text(z,"META/ab_partitions.txt").split()
             report["ab_partitions"]=parts
+            report["return_path"]=review_return_path(z,files,misc,parts,issues)
             for part in IMAGES:
                 if "IMAGES/"+part+".img" not in files:
                     issues.append("Missing image "+part)

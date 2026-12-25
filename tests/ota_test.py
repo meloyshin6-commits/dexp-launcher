@@ -13,10 +13,10 @@ def manifest(names, minor=0, partial=False):
     return head+b"".join(bytes([0x6a,len(n)+2,10,len(n)])+n.encode() for n in names)
 
 def write_fixture(path, extra="", device="lab", props=None, damage=None,
-                  compression=ZIP_STORED, data_len=1, padding=False, metadata=None):
+                  compression=ZIP_STORED, data_len=1, padding=False, metadata=None, extra_props=""):
     # Invented bytes for the streaming and envelope tests. No valid partition data.
     if metadata is None:
-        metadata=manifest(("boot","vendor_boot","dtbo","vbmeta","system","vendor"))
+        metadata=manifest(("boot","vendor_boot","dtbo","vbmeta","system","vendor"))+b"\x7a\x02\x10\x00"
     if padding:
         metadata+=b"\x92\x01\x80\x80\x40"+b"X"*1048576
     prefix=(b"CrAU"+(2).to_bytes(8,"big")+len(metadata).to_bytes(8,"big")
@@ -34,7 +34,7 @@ def write_fixture(path, extra="", device="lab", props=None, damage=None,
         data=bytes(body)
     with ZipFile(path,"w") as out:
         out.writestr(META,"ota-type=AB\npre-device="+device+"\npost-build=unit\n"+extra)
-        out.writestr(PROPS,props)
+        out.writestr(PROPS,props+extra_props)
         out.writestr("payload.bin",data,compress_type=compression)
 
 class Review(unittest.TestCase):
@@ -96,5 +96,21 @@ class Review(unittest.TestCase):
         for line in ["ota-wipe=yes","ota-downgrade=yes","pre-device=lab","serialno=example"]:
             self.candidate(extra=line)
             self.assertTrue(review(self.path,"lab")["blocks"])
+
+    def test_snapshot_metadata(self):
+        base=manifest(["system"])
+        self.assertFalse(manifest_info(base)["has_dynamic_metadata"])
+        m=manifest_info(base+b"\x7a\x04\x10\x01\x18\x01")
+        self.assertTrue(m["snapshot_enabled"] and m["vabc_enabled"])
+        for bad in (b"\x7a\x02\x10\x02", b"\x7a\x02\x18\x01",
+                    b"\x7a\x04\x10\x01\x10\x01",b"\x7a\x00\x7a\x00"):
+            with self.assertRaises(ValueError): manifest_info(base+bad)
+
+    def test_payload_wipe_and_handoff(self):
+        for line in ("POWERWASH=1","POWERWASH=yes","SWITCH_SLOT_ON_REBOOT=0"):
+            write_fixture(self.path,extra_props=line)
+            self.assertTrue(review(self.path,"lab")["blocks"])
+        write_fixture(self.path,extra_props="POWERWASH=0\nSWITCH_SLOT_ON_REBOOT=1")
+        self.assertFalse(review(self.path,"lab")["blocks"])
 
 if __name__=="__main__":unittest.main()

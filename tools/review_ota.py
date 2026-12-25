@@ -49,12 +49,25 @@ def manifest_info(raw):
     if not 0 < len(raw) <= MAX_MANIFEST:
         raise ValueError("invalid manifest size")
     flags, names = {}, []
+    snapshots = None
     uses_source = False
     for field,wire,value in _wire_fields(raw):
         if field in (12,16):  # minor_version, partial_update
             if wire != 0 or field in flags:
                 raise ValueError("invalid payload flags")
             flags[field] = value
+        elif field == 15:  # Android 12 DynamicPartitionMetadata
+            if wire != 2 or snapshots is not None:
+                raise ValueError("invalid dynamic partition metadata")
+            snapshots = {}
+            for key,kind,item in _wire_fields(value):
+                if key not in (2,3):
+                    continue
+                if kind != 0 or item not in (0,1) or key in snapshots:
+                    raise ValueError("invalid snapshot flag")
+                snapshots[key] = bool(item)
+            if snapshots.get(3) and not snapshots.get(2):
+                raise ValueError("compression without snapshots")
         elif field == 13:  # partitions
             if wire != 2 or len(names) >= 512:
                 raise ValueError("invalid partition list")
@@ -72,7 +85,9 @@ def manifest_info(raw):
     if not names:
         raise ValueError("manifest has no partitions")
     return {"partitions": names, "delta": bool(flags.get(12) or uses_source),
-            "partial": bool(flags.get(16))}
+            "partial": bool(flags.get(16)), "has_dynamic_metadata": snapshots is not None,
+            "snapshot_enabled": bool(snapshots and snapshots.get(2)),
+            "vabc_enabled": bool(snapshots and snapshots.get(3))}
 
 def check_hashes(z, payload, props, metadata_bytes, errors):
     """Check integrity, not origin. Android excludes the signature from METADATA_HASH."""
@@ -145,6 +160,10 @@ def review(path, device=None, fingerprint=None, incremental=None):
             if not meta.get("post-build"):
                 errors.append("missing post-build")
             props = fields(z, PROPS)
+            if props.get("POWERWASH","0") != "0":
+                errors.append("payload requests userdata wipe or has an ambiguous POWERWASH value")
+            if props.get("SWITCH_SLOT_ON_REBOOT","1") != "1":
+                errors.append("nonstandard slot handoff requires manual review")
             payload = z.getinfo("payload.bin")
             if payload.compress_type != ZIP_STORED or payload.compress_size != payload.file_size:
                 raise ValueError("payload is not stored uncompressed")

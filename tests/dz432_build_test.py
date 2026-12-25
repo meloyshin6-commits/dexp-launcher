@@ -73,6 +73,7 @@ lunch(){ test "$1" = varden_dz432-userdebug; }
 get_build_var(){
  case "$1" in
   TARGET_PRODUCT) echo varden_dz432 ;;
+  PRODUCT_MODEL) echo DZ-432 ;;
   TARGET_ARCH) echo x86_64 ;;
   PLATFORM_SDK_VERSION) echo 31 ;;
   AB_OTA_UPDATER|PRODUCT_USE_DYNAMIC_PARTITIONS) echo true ;;
@@ -96,6 +97,7 @@ lunch(){ export ANDROID_PRODUCT_OUT="$OUT_DIR/target/product/lab"; }
 get_build_var(){
  case "$1" in
   TARGET_PRODUCT) echo varden_dz432 ;;
+  PRODUCT_MODEL) echo "${MOCK_PRODUCT_MODEL:-DZ-432}" ;;
   TARGET_ARCH) echo arm ;;
   PLATFORM_SDK_VERSION) echo 31 ;;
   AB_OTA_UPDATER|PRODUCT_USE_DYNAMIC_PARTITIONS) echo true ;;
@@ -114,6 +116,13 @@ m(){
         self.stage_zip()
         write_fixture(self.root/"pair.zip", "post-sdk-level=31\npost-build-incremental=42\n")
         from os import environ
+        wrong = self.root/"foreign"
+        process=subprocess.run(["bash",str(ROOT/"firmware/build.sh"),str(wrong)],
+            cwd=self.root,env={**environ,"MOCK_PRODUCT_MODEL":"orangepizero3","TAG":"fixture"},
+            stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+        self.assertEqual(process.returncode,2)
+        self.assertIn("PRODUCT_MODEL",process.stderr)
+        self.assertFalse(wrong.exists())
         with patch.dict(environ,TAG="fixture"):
             result=board.build(self.root,self.root/"good")
             self.assertEqual(result["issues"],[])
@@ -157,6 +166,11 @@ m(){
     def stage_zip(self,edits=None):
         members={"META/misc_info.txt":"ab_update=true\nuse_dynamic_partitions=true",
                  "META/ab_partitions.txt":"\n".join(board.IMAGES),
+                 "SYSTEM/bin/update_engine":b"fixture",
+                 "SYSTEM/bin/update_verifier":b"fixture",
+                 "VENDOR/etc/vintf/manifest.xml":('<manifest type="device"><hal format="hidl">'
+                    '<name>android.hardware.boot</name><fqname>@1.2::IBootControl/default</fqname>'
+                    '</hal></manifest>'),
                  "SYSTEM/build.prop":("ro.build.version.sdk=31\nro.product.cpu.abilist=armeabi-v7a,armeabi\n"
                      "ro.build.version.incremental=42\nro.system.build.fingerprint=unit\n"),
                  "PRODUCT/etc/build.prop":"ro.varden.tv.version=0.11",
@@ -185,6 +199,36 @@ m(){
         self.assertFalse(r["usb_ready"])
         self.assertEqual(r["restore"],"untested")
         self.assertEqual(r["signature"],"unverified")
+
+    def test_incomplete_return_path(self):
+        vendor="VENDOR/etc/vintf/manifest.xml"
+        for edits in [{vendor:None}, {vendor:"broken"},
+                      {vendor:'<manifest type="device"><hal><name>android.hardware.boot</name></hal></manifest>'},
+                      {"SYSTEM/bin/update_engine":None}, {"SYSTEM/bin/update_verifier":None},
+                      {"META/ab_partitions.txt":" ".join(board.IMAGES+("bootloader",))},
+                      {"META/ab_partitions.txt":" ".join(board.IMAGES+("boot",))},
+                      {"META/dynamic_partitions_info.txt":"virtual_ab_compression=true"},
+                      {"META/misc_info.txt":"ab_update=true\nuse_dynamic_partitions=true\nvirtual_ab=true",
+                       "META/dynamic_partitions_info.txt":"virtual_ab=false"}]:
+            with self.subTest(edits=edits):
+                self.assertTrue(self.stage_zip(edits)["issues"])
+        result=self.stage_zip({vendor:None,"ODM/etc/vintf/manifest/boot.xml":
+            '<manifest type="device"><hal><name>android.hardware.boot</name>'
+            '<interface><name>IBootControl</name><instance>default</instance></interface></hal></manifest>'})
+        self.assertFalse(result["issues"])
+        self.assertFalse(result["return_path"]["fallback_tested"])
+
+    def test_payload_and_board_snapshot_agreement(self):
+        self.stage_zip({"META/dynamic_partitions_info.txt":"virtual_ab=true"})
+        for suffix,ok in [(b"",False),(b"\x7a\x02\x10\x00",False),
+                          (b"\x7a\x02\x10\x01",True),(b"\x7a\x04\x10\x01\x18\x01",False)]:
+            with self.subTest(suffix=suffix):
+                update=self.root/"pair.zip"
+                write_fixture(update,"post-sdk-level=31\npost-build-incremental=42",
+                              metadata=manifest(board.IMAGES)+suffix)
+                report=board.review(self.archive,update)
+                self.assertEqual(not report["issues"],ok,report)
+                self.assertFalse(report["usb_ready"])
 
     def test_reject_incomplete_or_wrong_platform(self):
         for edits in [{"SYSTEM/build.prop":"ro.build.version.sdk=31\nro.product.cpu.abilist=x86_64"},

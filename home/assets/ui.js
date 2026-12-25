@@ -89,7 +89,7 @@ function statusChanged(){
  if(modal&&modal.label==='Настройки'&&JSON.stringify(previous)!==JSON.stringify(sys))settings(modal.pos,true)
 }
 function resumeUI(){
- active=true;runTimers();if(modal?.panel)previewScene();if(modal?.artName==='clock')drawTime(modal);
+ active=true;runTimers();if(modal?.panel)previewScene();
  sys=details();const was=connected;networkChanged();
  if(connected===was)syncFeeds();
  if(modal?.label==='Настройки')settings(modal.pos)
@@ -138,7 +138,7 @@ function picture(m){
  let seq=++artSeq;clearTimeout(delay);let scene=$('#scene');
  // Focus and labels move immediately. Skip intermediate downloads while a direction is held.
  let now=performance.now(),rapid=now-lastSelection<175;lastSelection=now;
- if(!url){scene.innerHTML='';return}
+ if(!url){if(scene.firstChild)scene.textContent='';return}
  delay=setTimeout(()=>{
   let img=new Image();img.onload=()=>{if(!active||seq!==artSeq)return;if(img.naturalHeight>img.naturalWidth)img.className='portrait';
   while(scene.children.length>1)scene.removeChild(scene.firstChild);
@@ -156,11 +156,11 @@ function title(m,a){
  lastMovie=m;picture(m);let b=brands[m?m.service:a.service],t=m?m.name:a.name;
  const tone=b?b[2]:'#284778';
  if(tone!==paintedTone){$('#scene').style.setProperty('--tone',tone);paintedTone=tone}
- let logo=$('#identity');logo.innerHTML='';
+ let logo=$('#identity');
  if(!m&&a!==grid){
   if(!badges.has(a)){const badge=tile(a);badge.tabIndex=-1;badges.set(a,badge)}
-  logo.appendChild(badges.get(a))
- }
+  if(logo.firstChild!==badges.get(a))logo.replaceChildren(badges.get(a))
+ }else if(logo.firstChild)logo.textContent=''
  writeLabel($('#service'),m?service(m):connected?'VΛRDEN TV':'БЕЗ СЕТИ');
  $('#service').style.color=b&&b[1]!=='#fff'?b[1]:'#fff';
  writeLabel($('h1'),t);$('h1').style.fontSize=(t.length>38?2.65:t.length>24?3.32:t.length>16?4.02:4.95)+'vw';
@@ -407,7 +407,10 @@ function previewScene(){
  writeLabel(m.caption,m.items[m.pos][0]);
  const now=performance.now(),rapid=now-(m.lastStep??-Infinity)<175;
  m.lastStep=now;
- if(m.artName===name){highlightRemote(m);return}
+ if(m.artName===name){
+  if(name==='clock')drawTime(m);
+  highlightRemote(m);return
+ }
  const reveal=()=>{
   const show=img=>{
    if(!active||modal!==m||(list[m.pos]||list[0])!==name||m.artName===name)return;
@@ -433,19 +436,19 @@ function showPanel(s,title){
  $('#layer').appendChild(s);s.focus()
 }
 function changePanel(fn){
- // A synchronous change between two pages using the same remote should
- // preserve the image element and its decoded texture, even with no network.
+ // Keep the preview mounted until the destination knows which artwork it uses.
  const prev=modal;
- if(prev?.artName!=='remote')closeMenu();
+ if(!prev?.artName)closeMenu();
  try{if(fn)fn()}finally{if(prev&&modal===prev)closeMenu()}
 }
 function menu(label,items,hint='',pos=0,wide=false,back=null,panel=null,state={}){
  if(!items.length){closeMenu();note('Список пока пуст');return}
  const next={label,items,hint,pos,wide,back,panel,...state};
  const list=panels[panel];
- if(modal?.artName==='remote'&&list&&(list[pos]||list[0])==='remote'){
+ if(modal?.artName&&list&&(list[pos]||list[0])===modal.artName){
+  if(modal.panel==='sound'&&panel!=='sound'&&tv.clearCard)tv.clearCard();
   clearTimeout(previewTask);clearTimeout(dialTimer);
-  for(const key of ['artName','image','caption','showcase','lights'])next[key]=modal[key];
+  for(const key of ['artName','image','caption','showcase','lights','dial'])next[key]=modal[key];
   $('#layer section')?.remove()
  }else closeMenu();
  modal=next;let s=el('section',wide?'wide':'drawer');
@@ -635,7 +638,11 @@ function key(k){
   let next=Math.max(0,Math.min(items.length-1,pos+step));
   if(pos===next)return;
   if(wide&&Math.floor(next/18)!==Math.floor(pos/18))return menu(label,items,hint,next,wide,modal.back);
-  const buttons=$('section').querySelectorAll('button');focus(buttons[pos%18],false);focus(buttons[next%18],true);modal.pos=next;previewScene();return
+  const section=$('section'),buttons=section.querySelectorAll('button');
+  // Repeats arrive before the preceding 160 ms zoom finishes. Snap only
+  // those intermediate focus moves. Single presses keep the original easing.
+  if(modal.panel)section.classList.toggle('repeating',performance.now()-(modal.lastStep??-Infinity)<140);
+  focus(buttons[pos%18],false);focus(buttons[next%18],true);modal.pos=next;previewScene();return
  }
  schedule();
  if(k==='Escape')return goHome();
