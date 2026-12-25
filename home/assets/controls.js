@@ -91,6 +91,7 @@ function runShortcut(id){
 }
 function remoteSignal(vendor,device,keyCode,scanCode){
  if(!active)return;
+ flushArrows();
  const signal=[vendor,device,keyCode,scanCode].join('/');
  const slot=shortcuts.findIndex(([id])=>prefs.keys?.[id]===signal);
  if(modal?.probe){
@@ -126,6 +127,7 @@ function remoteAction(k){
 // a shelf must never rebuild the button directly under a mouse press.
 function hoverTV(b){
  if(!active||!b||!b.isConnected)return;
+ flushArrows();
  if(modal){
   if(!b.closest('section')||modal.probe)return;
   const buttons=Array.from($('section').querySelectorAll('button'));
@@ -133,7 +135,7 @@ function hoverTV(b){
   const start=modal.wide?Math.floor(modal.pos/18)*18:0;
   if(index+start===modal.pos)return;
   focus(buttons[modal.pos-start],false);focus(b,true);modal.pos=index+start;
-  if(!modal.search)previewScene();
+  if(modal.search)modal.selected=b;else previewScene();
   return
  }
  const list=parent=>Array.from(parent.querySelectorAll('button')).indexOf(b);

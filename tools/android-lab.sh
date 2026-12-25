@@ -58,19 +58,32 @@ SYSTEM_JAR=$(bash tools/system-sdk.sh "$d")
 for fps in 30 60; do
  python3 tests/avc_fixture.py "$d/streams/switch$fps.bin" "$fps"
 done
-for m in home Setup tests/wizard;do
+# Optional, fixed reference for paired menu measurements. Only the source of
+# Home is needed. No scripts or workflow files from the earlier tree are run.
+modules=(home Setup tests/wizard)
+if git log -1 --format=%B | grep -Fxq 'Profile-Home: ecd69cf';then
+ ref=ecd69cf082cc121c62b136c99244cef6ec96dffb
+ git init -q "$d/ref"
+ timeout 75 git -C "$d/ref" fetch -q --depth=1 --no-tags https://github.com/meloyshin6-commits/dexp-launcher.git "$ref"
+ test "$(git -C "$d/ref" rev-parse FETCH_HEAD:home)" = f09ede8c9511001bc32fc46f1ca60515725f7a76
+ git -C "$d/ref" archive "$ref" home | tar -x -C "$d/ref"
+ modules+=(prior)
+fi
+for m in "${modules[@]}";do
+ src="$m"
+ if [ "$m" = prior ];then src="$d/ref/home";fi
  args=()
- if [ -d "$m/res" ];then "$B/aapt2" compile --dir "$m/res" -o "$d/$m.zip";args+=("$d/$m.zip");fi
- if [ -d "$m/assets" ];then args+=(-A "$m/assets");fi
- if [ "$m" = home ];then args+=(-A Setup/assets);fi
+ if [ -d "$src/res" ];then "$B/aapt2" compile --dir "$src/res" -o "$d/$m.zip";args+=("$d/$m.zip");fi
+ if [ -d "$src/assets" ];then args+=(-A "$src/assets");fi
+ if [[ "$m" = home || "$m" = prior ]];then args+=(-A Setup/assets);fi
  if [ "$m" = tests/wizard ];then args+=(-A "$d/streams");fi
- "$B/aapt2" link -I "$J" --manifest "$m/AndroidManifest.xml" "${args[@]}" -o "$d/$m.apk"
+ "$B/aapt2" link -I "$J" --manifest "$src/AndroidManifest.xml" "${args[@]}" -o "$d/$m.apk"
  mkdir "$d/$m"
  sdk="$J"
  extra=()
  if [ "$m" = Setup ];then sdk="$SYSTEM_JAR"; extra+=(ota/src/studio/varden/ota/*.java);fi
  if [ "$m" = tests/wizard ];then extra+=(home/src/studio/varden/hud/VardenCard.java);fi
- javac -encoding UTF-8 -source 8 -target 8 -proc:none -bootclasspath "$sdk:$B/core-lambda-stubs.jar" -d "$d/$m" $(find "$m/src" -name '*.java') "${extra[@]}"
+ javac -encoding UTF-8 -source 8 -target 8 -proc:none -bootclasspath "$sdk:$B/core-lambda-stubs.jar" -d "$d/$m" $(find "$src/src" -name '*.java') "${extra[@]}"
  "$B/d8" --min-api 26 --lib "$sdk" --output "$d" $(find "$d/$m" -name '*.class')
  (cd "$d"; zip -q "$m.apk" classes.dex; rm classes.dex)
  "$B/zipalign" -f 4 "$d/$m.apk" "$d/$m-aligned.apk"
@@ -390,3 +403,28 @@ shot 23-back "studio.varden.tv"
 echo "PASS Non-platform wizard leaves update unavailable and returns to Home"
 # Do not hide a decoder failure behind passing launcher checks.
 test "$avc_ok" = 1
+if test -f "$d/prior-aligned.apk";then
+ # Both variants on one boot and the same profile, with symmetric order.
+ # Reset the process and warm both pages before each block. Down at the end
+ # returns focus from the gear to the dock for the next identical cycle.
+ cycle='input keyevent 22 22 21 21; input keyevent 19 23; sleep 0.45; input keyevent 20 20 20 19 19 19; sleep 0.45; input keyevent 4; sleep 0.4; input keyevent 20; sleep 0.4'
+ trial=0
+ for version in prior home home prior;do
+  trial=$((trial+1))
+  echo "Paired block $trial $version"
+  timeout 40 adb install -r --no-incremental "$d/$version-aligned.apk"
+  timeout 40 adb shell am start -S -W -n studio.varden.tv/.Home
+  sleep 4
+  timeout 40 adb shell "$cycle"
+  timeout 40 adb shell dumpsys gfxinfo studio.varden.tv reset >/dev/null
+  timeout 50 adb shell "for pass in 1 2 3; do $cycle; done"
+  frames="$d/frames-$version-$trial"
+  timeout 40 adb shell dumpsys gfxinfo studio.varden.tv framestats > "$frames"
+  grep -E 'Total frames rendered|Janky frames:|percentile:' "$frames" | head -8 || true
+  python3 tests/menu_frames.py "$frames"
+  shot "24-$trial-$version" "studio.varden.tv"
+  timeout 40 adb shell input keyevent 19 23
+  shot "25-$trial-$version" "Сеть и интернет"
+ done
+ python3 tests/menu_frames.py --compare "$d"
+fi

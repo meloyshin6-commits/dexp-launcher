@@ -549,10 +549,99 @@ def feedback_test(browser,width):
  p.close()
  print('PASS',width,'independent tones, muted and hidden notices, network deduplication, volume preview, bookmark selection')
 
+def interaction_test(browser,width):
+ p=browser.new_page(viewport={"width":width,"height":width*9//16})
+ errors=[]
+ p.on('pageerror',lambda e:errors.append(str(e)))
+ p.route('https://art.varden.invalid/**',lambda r:r.abort())
+ p.add_init_script(MOCK+"""prefsData='{"fixed":true}';items={};
+ ch=Array.from({length:64},(_,i)=>({pkg:"unit.test.0",name:"Кино "+i,
+      image:"https://test.invalid/"+i,target:"test"+i}));""")
+ p.goto((ROOT/'home/assets/index.html').as_uri())
+ # Send native bridge events in one task. The next action may arrive before
+ # the browser gets any rendering opportunity. The item must already be right.
+ report=p.evaluate("""()=>{
+  library('Иви');
+  const oldRender=render;
+  let draws=0;
+  render=(...args)=>{draws++;return oldRender(...args)};
+  try{
+   const trace=[];
+   for(let i=0;i<40;i++){
+    key('Right',true);
+    if(i===0&&$('.card.focus').movie.target!=='test1')throw Error('Delayed first key');
+    trace.push(col)
+   }
+   if(col!==40||trace.some((v,i)=>v!==i+1))throw Error('Lost step');
+   key('Enter');
+   if(calls.pop()!=='test40'||$('.card.focus').movie.target!=='test40')throw Error('Stale OK');
+   const shelf=draws;
+   goHome();draws=0;
+   for(let i=0;i<29;i++)key('Right',true);
+   for(let i=0;i<17;i++)key('Left',true);
+   key('Right',true);key('Enter');
+   if(calls.pop()!==dock[1].id||idx!==1)throw Error('Wrong application');
+   return [shelf,draws]
+  }finally{render=oldRender}
+ }""")
+ assert report==[2,2],report
+ # No OK this time. Inspect the actual end of the next animation frame.
+ assert p.evaluate("""async()=>{
+  library('Иви');
+  for(let i=0;i<9;i++)key('Right',true);
+  await new Promise(requestAnimationFrame);
+  if(deferredPaint||arrowFrame!==null||$('.card.focus').movie.target!=='test9')return false;
+  key('Left',true);key('Left',true);pauseUI();
+  if(deferredPaint||arrowFrame!==null||lastMovie.target!=='test7')return false;
+  const oldRows=rows,oldCard=$('.card.focus'),oldDock=dock;
+  resumeUI();
+  if(oldRows!==rows||oldDock!==dock||oldCard!==$('.card.focus'))return false;
+  pauseUI();ch[7].name='Новые данные';ch[7].progress=37;resumeUI();
+  if(rows===oldRows||!$('.card.focus span').textContent.includes('Новые данные')||
+    $('.card.focus .track i').style.width!=='37%')return false;
+  key('Left',true);key('Left',true);key('Escape',true);await new Promise(requestAnimationFrame);
+  return !view&&!deferredPaint&&!!$('footer .tile.focus')&&!$('.card')
+ }"""),'Final frame, pause or changed channel on resume'
+ assert p.evaluate("""()=>{
+  search();
+  const panel=$('.finder'),letters=[...document.querySelectorAll('.keys button')];
+  const savedHits=[...document.querySelectorAll('.hits button')];
+  if(letters.length!==39||savedHits.length!==5)return false;
+  const create=document.createElement;
+  let created=0;
+  document.createElement=function(t,...args){if(t==='button')created++;return create.call(this,t,...args)};
+  try{
+   for(let i=0;i<12;i++){
+    letters[32].click();
+    if(query!=='Я'||$('.hits button')||!$('.hits p'))return false;
+    letters[38].click();
+    if(query!==''||$('.hits p')||$('.hits button')!==savedHits[0])return false
+   }
+   letters[36].click();
+   if(letters[0].textContent!=='A')return false;
+   letters[36].click();
+   for(const char of 'КИНО 3') {
+    if(char==='3')letters[36].click();
+    letters[char===' '?37:modal.keys.indexOf(char)].click();
+   }
+   if(panel!==$('.finder')||created||!letters.every(b=>b.isConnected)||
+      $('.hits button').textContent!=='Кино 3   ·   Иви'||
+      document.querySelectorAll('.finder button.focus').length!==1)return false;
+   net=false;networkChanged();
+   if($('.hits button')||!$('.hits p')||$('.finder')!==panel)return false;
+   net=true;networkChanged();savedHits[0].click();
+   return !modal&&calls.at(-1)==='test3'
+  }finally{document.createElement=create}
+ }"""),"Search layout, result reuse, offline status or click target"
+ assert not errors,errors
+ p.close()
+ print('PASS',width,'40 horizontal keys in one task,',report[0],'shelf renders, correct OK, warm resume, 0 recreated keyboard/result buttons')
+
 if __name__=="__main__":
  with sync_playwright() as pw:
   b=pw.chromium.launch(executable_path=os.getenv('CHROME','/usr/bin/chromium'),args=['--disable-gpu'])
   for w in [1280,1920]:
+   interaction_test(b,w)
    cold_settings_test(b,w)
    feedback_test(b,w)
    test(b,w)

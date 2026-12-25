@@ -31,7 +31,9 @@ footer{bottom:7%}
 .strip{display:flex;align-items:center;justify-content:space-between}
 .tile,.card{position:relative;flex-shrink:0;width:14.04vw;height:8.8vw;border-radius:1.42vw;background:linear-gradient(130deg,#465374,#162037);box-shadow:inset 0 .09vw .16vw #ffffff66,0 .65vw 1.6vw #0006;font-weight:900;letter-spacing:-.055em}
 .tile:before{content:"";position:absolute;inset:0;border-radius:inherit;background:linear-gradient(153deg,#ffffff30,transparent 48%,#0001 50%,transparent)}
-.tile:after{content:"";position:absolute;top:102%;width:86%;height:2.4vw;left:7%;background:inherit;border-radius:45%;filter:blur(.85vw);opacity:.28;pointer-events:none}
+.tile:after{content:"";position:absolute;top:96%;width:116%;height:5vw;left:-8%;pointer-events:none;
+ background:radial-gradient(ellipse closest-side,var(--glow,#506fa088),transparent);
+ opacity:.33}
 .tile img{height:56%;max-width:86%;object-fit:contain}
 .tile small{position:absolute;bottom:.45vw;max-width:90%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:1vw;letter-spacing:0;font-weight:500}
 .tile svg{height:2.8vw;width:2.8vw}
@@ -101,9 +103,8 @@ footer{bottom:9.6%}
 .tile{border-radius:1.6vw;height:9.05vw;transition:transform .19s cubic-bezier(.18,.8,.25,1)}
 /* Keep the final glow, without repainting a blurred shadow on every frame. */
 .tile:before{background:linear-gradient(150deg,#ffffff30 0%,transparent 37%),linear-gradient(157deg,transparent 58%,#fff1 59%,#ffffff04 78%,#0001 79%);box-shadow:inset 0 0 0 .08vw #ffffff2a}
-.tile:after{top:108%;height:2.7vw;filter:blur(1vw);opacity:.38}
 .tile.focus{transform:translateY(-.45vw) scale(1.105);box-shadow:0 0 0 .22vw white,0 .4vw 1.7vw var(--glow,#4677ae88)}
-.tile.focus:after{opacity:.55}
+.tile.focus:after{opacity:.56}
 .tile small{font-size:1.07vw;bottom:.49vw}
 .tile .badge{position:absolute;right:.4vw;top:.4vw;color:#fff;background:#13111b88;padding:.22vw .48vw;border-radius:.52vw;font-size:.81vw;font-weight:500;letter-spacing:0}
 .tile img{height:58%;margin-bottom:1vw}
@@ -226,4 +227,10 @@ aside button{margin:.86vw 0}
    mounted, but exclude the covered gradients and reflections from paint. */
 body.inSettings > :is(#scene,#veil,header,#identity,aside,#hero,footer){visibility:hidden}
 #layer.studio{contain:strict}
+#layer .drawer.linked{animation:none}
+/* Animate focus without rerunning the drawer entrance on every submenu.
+   Keep the opaque artwork and controls in separate paint regions. */
+.showcase{contain:layout paint}
+.drawer{contain:layout}
+#hero,footer{contain:layout}
 footer.repeating .tile,footer.repeating .card{transition:none}

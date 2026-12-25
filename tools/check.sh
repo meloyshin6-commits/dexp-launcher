@@ -29,6 +29,8 @@ javac -encoding UTF-8 -d "$d/host" home/src/studio/varden/tv/PosterRequests.java
 java -cp "$d/host" studio.varden.tv.PosterRequestsTest
 javac -encoding UTF-8 -d "$d/host" home/src/studio/varden/tv/ActiveDownloads.java tests/ActiveDownloadsTest.java
 java -cp "$d/host" studio.varden.tv.ActiveDownloadsTest
+javac -encoding UTF-8 -d "$d/host" home/src/studio/varden/tv/CatalogWindow.java tests/CatalogWindowTest.java
+java -cp "$d/host" studio.varden.tv.CatalogWindowTest
 mkdir "$d/gate"
 javac -encoding UTF-8 -source 8 -target 8 -proc:none -bootclasspath "$J:$B/core-lambda-stubs.jar" -d "$d/gate" ota/src/studio/varden/ota/*.java
 mkdir "$d/panels"

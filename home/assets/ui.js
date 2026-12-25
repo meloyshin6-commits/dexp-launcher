@@ -92,18 +92,26 @@ function statusChanged(){
 function resumeUI(){
  active=true;runTimers();if(modal?.panel)previewScene();
  sys=details();const was=connected;networkChanged();
- if(connected===was)syncFeeds();
+ if(connected===was)syncFeeds(true);
  if(modal?.label==='Настройки')settings(modal.pos)
 }
 function refresh(){
  connected=tv.online();
  apps=JSON.parse(tv.list());apps.forEach(a=>a.service=brand(a));syncFeeds()
 }
-function syncFeeds(){
+let lastFeedJSON,lastChannelJSON;
+function syncFeeds(resuming=false){
+ const feeds=tv.feeds(),channels=tv.channelList();
+ // A player round trip can leave every row intact. Re-arm timers and any
+ // interrupted poster requests without re-indexing or sorting the catalogue.
+ if(resuming&&feeds===lastFeedJSON&&channels===lastChannelJSON){
+  clock();render();schedule();return
+ }
  document.body.classList.toggle('light',!!prefs.light);
  let prev=dock[idx]&&dock[idx].id;
  let selected=rows[row]&&rows[row].items[col],shelf=rows[row]&&rows[row].name;
- feed=JSON.parse(tv.feeds());channel=JSON.parse(tv.channelList());
+ feed=JSON.parse(feeds);channel=JSON.parse(channels);
+ lastFeedJSON=feeds;lastChannelJSON=channels;
  indexChannels();
  let base=apps.slice().sort((a,b)=>Number(!!listFor(b).length)-Number(!!listFor(a).length)||Number(!!b.service)-Number(!!a.service)||a.name.localeCompare(b.name));
  let web=!connected||prefs.noWeb?[]:['kion','start','ivi'].filter(s=>!pkg(s)&&feed[s]&&feed[s].length).map(s=>({id:'web-'+s,name:brands[s][0],service:s,web:true}));
@@ -282,6 +290,7 @@ function dockButtons(f){
  f.appendChild(line);paintedDock={buttons,apps:dock};return buttons
 }
 function render(pointer=false){
+ deferredPaint=false;
  let f=$('footer'),a=dock[idx]||grid,lib=!!view;
  if(document.body.classList.contains('library')!==lib){
   document.body.classList.add('browsed');
@@ -351,6 +360,7 @@ function runTimers(){
  if(active){timeTask=setInterval(clock,15000);netTask=setInterval(networkChanged,4000)}
 }
 function pauseUI(){
+ flushArrows();
  lastHorizontal=-Infinity;$('footer').classList.remove('repeating');
  if(shelfFrame!==null){cancelAnimationFrame(shelfFrame);shelfFrame=null}
  active=false;clearInterval(timeTask);clearInterval(netTask);clearInterval(rotate);
@@ -482,6 +492,7 @@ function menu(label,items,hint='',pos=0,wide=false,back=null,panel=null,state={}
   $('#layer section')?.remove()
  }else closeMenu();
  modal=next;let s=el('section',wide?'wide':'drawer');
+ if(next.showcase)s.classList.add('linked');
  if(!wide)s.appendChild(el('h3','','VΛRDEN   /   TV'));s.appendChild(el('h2','',label));
  let start=wide?Math.floor(pos/18)*18:0;
  items.slice(start,start+18).forEach(([name,fn,glyph,value],i)=>{let b=wide?tile(name):el('button');
@@ -612,21 +623,56 @@ function search(){query='';lang=0;findScreen(0)}
 function findScreen(pos){
  let found=[],seen=new Set(),term=query.trim().toLowerCase().replace(/ё/g,'е');
  function match(t){return t.toLowerCase().replace(/ё/g,'е').includes(term)}
- apps.forEach(a=>{if(match(a.name))found.push([a.name,()=>tv.launch(a.id)])});
- if(connected)for(let r of rows)for(let item of r.items){
-  let id=item.url||item.target;if(!item.name||seen.has(id)||!match(item.name))continue;
-  seen.add(id);found.push([item.name+'   ·   '+service(item),()=>play(item)])
+ for(const a of apps){
+  if(match(a.name))found.push([a.name,()=>tv.launch(a.id)]);
+  if(found.length===5)break
  }
- let keys=Array.from(layout[lang]).concat([lang?'АБВ':'ABC / 123','Пробел','Стереть']);
- closeMenu();let s=el('section','finder'),cols=el('div','cols'),kb=el('div','keys'),hits=el('div','hits');
- s.appendChild(el('h2','',query?query+'▏':'Поиск фильмов и приложений'));
- cols.append(kb,hits);s.appendChild(cols);
- modal={search:true,pos,keys,found:found.slice(0,5)};
- keys.forEach((v,i)=>{let b=el('button',i>35?'long':'',v===' '?'␣':v);focus(b,i===pos);b.onclick=()=>{modal.pos=i;searchKey('Enter')};kb.appendChild(b)});
- found.slice(0,5).forEach(([label,fn],i)=>{let b=el('button','',label);focus(b,pos===39+i);b.onclick=()=>{closeMenu();fn()};hits.appendChild(b)});
- if(!found.length)hits.appendChild(el('p','','Совпадений пока нет'));
- s.appendChild(el('p','',connected?'Поиск по установленным приложениям и загруженным подборкам':'Офлайн · поиск по установленным приложениям'));
- showPanel(s,'Поиск фильмов и приложений')
+ if(connected&&found.length<5){
+  searchRows:for(let r of rows)for(let item of r.items){
+   let id=item.url||item.target;if(!item.name||seen.has(id)||!match(item.name))continue;
+   seen.add(id);found.push([item.name+'   ·   '+service(item),()=>play(item)]);
+   if(found.length===5)break searchRows
+  }
+ }
+ const fresh=!modal?.search;
+ if(fresh){
+  closeMenu();
+  const s=el('section','finder'),cols=el('div','cols'),kb=el('div','keys'),hits=el('div','hits');
+  const heading=el('h2'),hint=el('p');
+  cols.append(kb,hits);s.append(heading,cols,hint);
+  const m=modal={search:true,section:s,heading,hint,hits,letters:[],results:[],empty:el('p','','Совпадений пока нет')};
+  for(let i=0;i<39;i++){
+   const b=el('button',i>35?'long':'');
+   b.onclick=()=>{if(modal===m){m.pos=i;searchKey('Enter')}};
+   m.letters.push(b);kb.appendChild(b)
+  }
+ }
+ const m=modal;
+ if(m.lang!==lang){
+  m.lang=lang;
+  m.keys=Array.from(layout[lang]).concat([lang?'АБВ':'ABC / 123','Пробел','Стереть']);
+  m.keys.forEach((v,i)=>writeLabel(m.letters[i],v))
+ }
+ m.found=found;m.pos=pos;
+ writeLabel(m.heading,query?query+'▏':'Поиск фильмов и приложений');
+ writeLabel(m.hint,connected?'Поиск по установленным приложениям и загруженным подборкам':'Офлайн · поиск по установленным приложениям');
+ if(found.length)m.empty.remove();
+ for(let i=found.length;i<m.results.length;i++)m.results[i].remove();
+ if(!found.length&&!m.empty.parentNode)m.hits.appendChild(m.empty);
+ found.forEach(([label],i)=>{
+  if(!m.results[i]){
+   const b=m.results[i]=el('button');
+   b.onclick=()=>{if(modal===m&&m.found[i]){m.pos=39+i;searchKey('Enter')}}
+  }
+  const b=m.results[i];
+  writeLabel(b,label);if(!b.parentNode)m.hits.appendChild(b);
+ });
+ const selected=m.letters[pos]||m.results[pos-39];
+ if(m.selected!==selected){
+  if(m.selected)focus(m.selected,false);
+  focus(selected,true);m.selected=selected
+ }
+ if(fresh)showPanel(m.section,'Поиск фильмов и приложений')
 }
 function searchKey(k){
  let {pos:p,keys,found}=modal;if(k==='Escape')return closeMenu();
@@ -648,23 +694,37 @@ function searchKey(k){
    if(p<36?c<8:p<38)q++;else if(found.length)q=39+Math.min(r,found.length-1)
   }
  }
- if(q!==p){let b=$('.finder').querySelectorAll('button');focus(b[p],false);focus(b[q],true);modal.pos=q}
+ if(q!==p){let b=$('.finder').querySelectorAll('button');focus(b[p],false);focus(b[q],true);modal.pos=q;modal.selected=b[q]}
 }
 const nav=[['home',goHome],['find',search],['grid',allApps],['heart',()=>rows.some(r=>r.name==='Мой список')?library('Мой список'):note('Добавьте фильм кнопкой ♡')],['gear',settings]];
 nav.forEach(([k,fn])=>{let t=el('button');t.innerHTML=icon(k);t.onclick=fn;$('aside').appendChild(t)});
 $('#gear').setAttribute('aria-label','Настройки');
 $('#find').setAttribute('aria-label','Поиск');
 $('#gear').innerHTML=icon('gear');$('#gear').onclick=()=>settings();$('#find').innerHTML=icon('find');$('#find').onclick=search;
-let lastHorizontal=-Infinity;
-function key(k){
+// Android delivers separate evaluateJavascript calls even within one frame.
+// Advance the real selection on every event. Show the first step immediately
+// and paint the last step once before the next frame. OK/Back must see it too.
+let lastHorizontal=-Infinity,arrowFrame=null,deferredPaint=false;
+function flushArrows(){
+ if(arrowFrame!==null)cancelAnimationFrame(arrowFrame);
+ arrowFrame=null;
+ if(deferredPaint)render()
+}
+function arrowPaint(){
+ arrowFrame=null;
+ if(deferredPaint&&active)render()
+}
+function key(k,hardware=false){
  if(!active)return;
+ const horizontal=hardware&&!modal&&(zone==='row'||zone==='dock')&&(k==='Left'||k==='Right');
+ if(!horizontal)flushArrows();
  if(!modal){
   const moving=(zone==='row'||zone==='dock')&&(k==='Left'||k==='Right');
   const now=performance.now();
   $('footer').classList.toggle('repeating',moving&&now-lastHorizontal<180);
   lastHorizontal=moving?now:-Infinity
  }
- if(tv.cue&&!prefs.silentKeys){
+ if(tv.cue&&!prefs.silentKeys&&!(horizontal&&arrowFrame!==null)){
   if(k==='Escape')tv.cue(2);
   else if(k==='Enter'||k==='Menu'||k==='Settings'){
    if(!(modal?.panel==='sound'&&[1,2,4].includes(modal.pos)))tv.cue(1)
@@ -731,8 +791,13 @@ function key(k){
   if(k==='Up')side=Math.max(0,side-1);
   if(k==='Enter')return nav[side][1]()
  }
+ if(horizontal){
+  if(arrowFrame!==null){deferredPaint=true;return}
+  arrowFrame=requestAnimationFrame(arrowPaint)
+ }
  render()
 }
+document.addEventListener('pointerdown',flushArrows,true);
 document.addEventListener('click',e=>{
  if(active&&e.isTrusted&&tv.cue&&!prefs.silentKeys&&modal?.panel!=='sound')tv.cue(1)
 },true);

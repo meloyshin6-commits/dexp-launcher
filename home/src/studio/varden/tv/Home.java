@@ -16,7 +16,7 @@ public class Home extends Activity {
  volatile String channels="[]";
  volatile Map<String,Intent> links=new HashMap<>();
  final android.os.Handler timer=new android.os.Handler(android.os.Looper.getMainLooper());
- private volatile int scanId;
+ private final CatalogWindow packagesWindow=new CatalogWindow();
  private final android.util.LruCache<String,String> iconCache=new android.util.LruCache<String,String>(1750000){
   protected int sizeOf(String key,String value){return value.length();}
  };
@@ -24,8 +24,21 @@ public class Home extends Activity {
  private final Runnable systemSync=()->{if(this.foreground)js("statusChanged()");};
  private final Runnable refreshed=()->{if(this.foreground)js("syncFeeds()");};
  private final Runnable rescan=()->{if(this.foreground&&!this.backup)scan();};
+ private final Runnable updateChannels=()->{
+  if(!this.foreground||this.backup)return;
+  final int gen=packagesWindow.start();
+  final Map<String,Intent> installed=this.apps;
+  Feeds.worker(()->{
+   refreshSystem(gen);
+   if(packagesWindow.current(gen))readChannels(installed,gen);
+  }).start();
+ };
  private final BroadcastReceiver packages=new BroadcastReceiver(){
-  public void onReceive(Context c,Intent i){iconCache.evictAll();timer.removeCallbacks(rescan);timer.postDelayed(rescan,500);}
+  public void onReceive(Context c,Intent i){
+   synchronized(iconCache){packagesWindow.invalidate();iconCache.evictAll();}
+   timer.removeCallbacks(updateChannels);timer.removeCallbacks(rescan);
+   if(foreground)timer.postDelayed(rescan,500);
+  }
  };
  private boolean watchingPackages;
  final Runnable poll=new Runnable(){public void run(){if(!foreground||backup)return;feeds.update(false);timer.postDelayed(this,900000);}};
@@ -163,18 +176,29 @@ public class Home extends Activity {
  }
  void js(String s){if(web!=null&&ready)web.evaluateJavascript(s,null);}
  public void onWindowFocusChanged(boolean f){super.onWindowFocusChanged(f);if(f)getWindow().getDecorView().setSystemUiVisibility(5894);}
- public void onResume(){super.onResume();foreground=true;watch();if(web==null)return;feeds.setActive(true);web.onResume();js("resumeUI()");timer.removeCallbacks(poll);poll.run();scan();
+ public void onResume(){super.onResume();foreground=true;watch();if(web==null)return;feeds.setActive(true);web.onResume();js("resumeUI()");timer.removeCallbacks(poll);poll.run();
+  // Leave the first frames for the existing UI. A quick round trip still
+  // refreshes watch progress, without reloading every package label and icon.
+  if(ready&&packagesWindow.reuse(android.os.SystemClock.elapsedRealtime(),watchingPackages)){
+   timer.postDelayed(updateChannels,250);
+   android.util.Log.d("VardenHome","Warm resume, refreshing TV channels");
+  }else if(ready&&!apps.isEmpty())timer.postDelayed(rescan,250);
+  else scan();
+ }
+ private void refreshSystem(int gen){
+  String result=readSystem();
+  timer.post(()->{if(packagesWindow.current(gen)){systemState=result;systemSync.run();}});
  }
  private void scan(){
-  final int gen=++scanId;
+  final int gen=packagesWindow.start();
   Feeds.worker(()->{
-   systemState=readSystem();timer.post(systemSync);
+   refreshSystem(gen);
    PackageManager pm=getPackageManager();JSONArray rows=new JSONArray();
    Map<String,Intent> next=new HashMap<>();
    for(String cat:new String[]{Intent.CATEGORY_LEANBACK_LAUNCHER,Intent.CATEGORY_LAUNCHER}){
     Intent query=new Intent(Intent.ACTION_MAIN).addCategory(cat);
     for(ResolveInfo ri:pm.queryIntentActivities(query,0)){
-     if(gen!=scanId)return;ActivityInfo ai=ri.activityInfo;String id=ai.packageName;
+     if(!packagesWindow.current(gen))return;ActivityInfo ai=ri.activityInfo;String id=ai.packageName;
      if(!ai.exported||id.equals(getPackageName())||next.containsKey(id))continue;
      try{
       JSONObject row=new JSONObject().put("id",id).put("name",ri.loadLabel(pm).toString());
@@ -190,27 +214,32 @@ public class Home extends Activity {
       d.setBounds(0,0,144,144);d.draw(new Canvas(bm));
       java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();bm.compress(Bitmap.CompressFormat.PNG,100,out);bm.recycle();
       icon="data:image/png;base64,"+android.util.Base64.encodeToString(out.toByteArray(),2);
-      iconCache.put(id,icon);
+      synchronized(iconCache){
+       if(!packagesWindow.current(gen))return;
+       iconCache.put(id,icon);
+      }
       }
       row.put("icon",icon);
       next.put(id,new Intent(query).setClassName(id,ai.name).addFlags(0x10200000));rows.put(row);
      }catch(Exception ignored){}
     }
    }
-   if(gen!=scanId)return;
+   if(!packagesWindow.current(gen))return;
    String found=rows.toString();
    runOnUiThread(()->{
-    if(gen!=scanId||isDestroyed())return;
+    if(!packagesWindow.current(gen)||isDestroyed())return;
+    packagesWindow.publish(gen,android.os.SystemClock.elapsedRealtime());
     boolean changed=!catalog.equals(found);
     apps=next;if(changed){catalog=found;js("refresh()");}
    });
    readChannels(next,gen);
   }).start();
  }
- protected void onPause(){foreground=false;if(feedback!=null)feedback.pause();scanId++;feeds.setActive(false);stopWatch();
+ protected void onPause(){foreground=false;if(feedback!=null)feedback.pause();packagesWindow.pause();feeds.setActive(false);stopWatch();
+  timer.removeCallbacks(updateChannels);
   held=false;timer.removeCallbacks(poll);timer.removeCallbacks(refreshed);timer.removeCallbacks(rescan);
   js("pauseUI()");if(web!=null)web.onPause();super.onPause();}
- protected void onDestroy(){foreground=false;if(feedback!=null){feedback.release();feedback=null;}scanId++;feeds.setActive(false);if(watchingPackages)unregisterReceiver(packages);timer.removeCallbacksAndMessages(null);stopWatch();ready=false;feeds.pool.shutdownNow();feeds.prefetch.shutdownNow();if(web!=null)web.destroy();super.onDestroy();}
+ protected void onDestroy(){foreground=false;if(feedback!=null){feedback.release();feedback=null;}packagesWindow.pause();feeds.setActive(false);if(watchingPackages)unregisterReceiver(packages);timer.removeCallbacksAndMessages(null);stopWatch();ready=false;feeds.pool.shutdownNow();feeds.prefetch.shutdownNow();if(web!=null)web.destroy();super.onDestroy();}
  void readChannels(Map<String,Intent> installed,int gen){
   JSONArray result=new JSONArray();Map<String,Intent> targets=new HashMap<>();
   for(String table:new String[]{"watch_next_program","preview_program"}){
@@ -218,7 +247,7 @@ public class Home extends Activity {
    String[] fields=resume?new String[]{"package_name","title","poster_art_uri","intent_uri","_id","last_playback_position_millis","duration_millis","watch_next_type"}:new String[]{"package_name","title","poster_art_uri","intent_uri","_id"};
    try(android.database.Cursor c=getContentResolver().query(android.net.Uri.parse("content://android.media.tv/"+table),fields,null,null,null)){
     while(c!=null&&c.moveToNext()&&result.length()<100){
-     if(gen!=scanId)return;
+     if(!packagesWindow.current(gen))return;
      if(resume&&(c.isNull(7)||c.getInt(7)!=0))continue;
      String name=c.getString(1),pkg=c.getString(0),pic=c.getString(2),link=c.getString(3);
      if(name==null||name.trim().isEmpty()||name.length()>140||pic==null||pic.length()>4096)continue;
@@ -238,7 +267,7 @@ public class Home extends Activity {
   }
   String found=result.toString();
   runOnUiThread(()->{
-   if(gen!=scanId||isDestroyed())return;
+   if(!packagesWindow.current(gen)||isDestroyed())return;
    links=targets;if(!found.equals(channels)){channels=found;js("syncFeeds()");}
   });
  }
@@ -415,7 +444,7 @@ public class Home extends Activity {
      if(e.getAction()==KeyEvent.ACTION_DOWN&&e.getRepeatCount()==0)held=false;
      if(e.getAction()==KeyEvent.ACTION_DOWN&&e.getRepeatCount()==1){held=true;js("key('Menu')");}
      if(e.getAction()==KeyEvent.ACTION_UP&&!held&&!e.isCanceled())js(e.getEventTime()-e.getDownTime()>=600?"key('Menu')":"key('Enter')");
-    }else if(e.getAction()==KeyEvent.ACTION_DOWN&&(e.getRepeatCount()==0||k.length()<=5))js("key('"+k+"')");
+    }else if(e.getAction()==KeyEvent.ACTION_DOWN&&(e.getRepeatCount()==0||k.length()<=5))js("key('"+k+"',true)");
     return true;
    }
   }return super.dispatchKeyEvent(e);
