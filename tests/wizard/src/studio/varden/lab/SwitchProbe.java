@@ -34,7 +34,7 @@ public final class SwitchProbe extends Activity implements SurfaceHolder.Callbac
     private long opened;
     private boolean starting;
     private final AtomicLongArray committed=new AtomicLongArray(3);
-    private final long[] requested=new long[3];
+    private final long[] requested=new long[3], prepared=new long[3], drawing=new long[3];
     private final AtomicLongArray replaced=new AtomicLongArray(3);
     private final AtomicLongArray renderedAt=new AtomicLongArray(FRAMES);
     private final CountDownLatch lastFrame=new CountDownLatch(1);
@@ -53,6 +53,9 @@ public final class SwitchProbe extends Activity implements SurfaceHolder.Callbac
         lp.topMargin=card.margin();root.addView(card,lp);
         setContentView(root);
         video.requestFocus();
+        root.getViewTreeObserver().addOnDrawListener(()->{
+            if(stage>=0&&drawing[stage]==0&&visibleWithFocus())drawing[stage]=System.nanoTime();
+        });
         root.getViewTreeObserver().addOnGlobalFocusChangeListener((oldView,newView)->{
             if(stage>=0 && oldView==video)replaced.compareAndSet(stage,0,System.nanoTime());
         });
@@ -67,14 +70,22 @@ public final class SwitchProbe extends Activity implements SurfaceHolder.Callbac
             // A root OnDraw can precede the actual card frame. Wait for submission.
             card.getViewTreeObserver().registerFrameCommitCallback(()->{
                 long now=System.nanoTime();
-                if(stage==segment&&visibleWithFocus()&&committed.compareAndSet(segment,0,now))
+                if(stage==segment&&visibleWithFocus()&&drawing[segment]>=prepared[segment]
+                        &&committed.compareAndSet(segment,0,now))
                     Log.i(TAG,"Card committed segment="+segment+" ms="+((now-started)/1000000)
-                            +" queuedToCommitMs="+((now-requested[segment])/1000000));
+                            +" queuedToCommitMs="+((now-requested[segment])/1000000)
+                            +" dispatchUs="+((started-requested[segment])/1000)
+                            +" prepareUs="+((prepared[segment]-started)/1000)
+                            +" waitDrawUs="+((drawing[segment]-prepared[segment])/1000)
+                            +" drawToCommitUs="+((now-drawing[segment])/1000));
             });
+            // A single invalidation is enough. Extra draws while the first one
+            // is queued contend with the decoder and make the probe intrusive.
             card.invalidate();
+            return;
         }
-        // A RenderThread animation need not cause another Java onDraw. Never stop or
-        // slow the decoder to get a pass.
+        // Only retry waiting for focus. The overlap assertion independently
+        // fails if the commit never arrives before the next segment.
         if(System.nanoTime()-started<1200000000L)
             card.postOnAnimationDelayed(()->observeCard(segment,started),60);
         else Log.w(TAG,"Unconfirmed card segment="+segment+" focus="+video.hasFocus()
@@ -93,6 +104,9 @@ public final class SwitchProbe extends Activity implements SurfaceHolder.Callbac
         else if(segment==1)card.notice(VardenCard.INFO,"Уведомление","Проверка во время видео");
         else card.volume(0,15,9,true);
         card.reveal();
+        prepared[segment]=System.nanoTime();
+        if(segment!=1&&card.getTranslationY()!=0f)
+            Log.e(TAG,"FAIL Volume should be stationary on first frame");
         if(!ready||card.isLayoutRequested()||card.getAlpha()!=1f||!card.isShown()){
             Log.e(TAG,"FAIL Card was not immediately ready for segment "+segment);
         }

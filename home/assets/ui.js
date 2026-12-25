@@ -183,21 +183,45 @@ function tile(a){
 function focus(btn,on){
  if(btn.classList.contains('focus')!==on){btn.classList.toggle('focus',on);btn.setAttribute('aria-current',on?'true':'false')}
 }
-// Keep only the four visible cards. Match their picture and label, but
-// resolve clicks against the newest program, even after a feed refresh.
+// Four reusable slots. Reserve all matches first, so reverse scrolling
+// never steals a visible neighbour's image or changes its click target.
 let shelfDOM,paintedDock;
-function movieCard(x){
+function movieCard(){
  const c=el('button','card'),pic=new Image(),overlay=el('div');
- pic.decoding='async';pic.onerror=()=>{c.failed=true;pic.remove()};c.pendingPic=pic;
- c.appendChild(pic);
- overlay.appendChild(el('b','',service(x)));overlay.appendChild(el('span','',x.name));
- c.appendChild(overlay);c.onclick=()=>play(c.movie);
- if(x.progress>0){
-  const bar=el('div','track');
-  bar.style.cssText='top:auto;width:auto;height:.25vw;padding:0';
-  const pct=el('i');pct.style.width=Math.min(100,x.progress)+'%';bar.appendChild(pct);c.appendChild(bar)
- }
+ pic.alt='';pic.decoding='async';pic.hidden=true;
+ c.picture=pic;
+ pic.onload=()=>{
+  if(!c.pendingPic&&pic.naturalWidth&&pic.src===c.pictureURL)pic.hidden=false
+ };
+ pic.onerror=()=>{
+  if(!c.pendingPic&&pic.complete&&!pic.naturalWidth&&pic.src===c.pictureURL){
+   c.failed=true;pic.hidden=true
+  }
+ };
+ c.provider=el('b');c.caption=el('span');overlay.append(c.provider,c.caption);
+ c.append(pic,overlay);c.onclick=()=>play(c.movie);
  return c
+}
+function bindMovie(c,x){
+ const prev=c.movie;
+ if(prev===x)return;
+ c.movie=x;
+ writeLabel(c.provider,service(x));writeLabel(c.caption,x.name||'');
+ if(!prev||prev.image!==x.image||c.failed){
+  const pic=c.picture;
+  pic.hidden=true;c.failed=false;c.pictureURL='';
+  if(pic.hasAttribute('src'))pic.removeAttribute('src');
+  c.pendingPic=x.image?pic:null
+ }
+ if(x.progress>0){
+  if(!c.track){
+   c.track=el('div','track');
+   c.track.style.cssText='top:auto;width:auto;height:.25vw;padding:0';
+   c.track.appendChild(el('i'))
+  }
+  c.track.firstChild.style.width=Math.min(100,x.progress)+'%';
+  if(!c.track.parentNode)c.appendChild(c.track)
+ }else if(c.track?.parentNode)c.track.remove()
 }
 // Every key still changes selection immediately. Defer only image requests.
 // A burst may cross many titles between two frames. Load the final window.
@@ -209,7 +233,7 @@ function requestShelfPictures(){
   if(!active||!shelfDOM)return;
   for(const c of shelfDOM.buttons){
    if(!c.pendingPic)continue;
-   c.pendingPic.src=art(c.movie);c.pendingPic=null
+   c.pictureURL=art(c.movie);c.pendingPic=null;c.picture.src=c.pictureURL
   }
  })
 }
@@ -225,17 +249,15 @@ function shelfButtons(f,r,start){
  const available=s.buttons.slice(),next=[];
  for(let i=0;i<count;i++){
   const m=r.items[start+i];
-  const found=available.findIndex(c=>{
-   const prev=c.movie;
-   return prev===m||(!c.failed&&prev.image===m.image&&prev.name===m.name&&prev.progress===m.progress&&
-     service(prev)===service(m)&&sameMovie(prev,m))
-  });
-  const button=found<0?movieCard(m):available.splice(found,1)[0];
-  button.movie=m;next.push(button)
+  const found=available.findIndex(c=>c.movie===m||sameMovie(c.movie,m));
+  next.push(found<0?null:available.splice(found,1)[0])
  }
- // Remove the departing edge first. The three overlapping pictures never
- // leave the document, even for a reverse scroll.
+ // Detach only departing cards. Bind any free slots before creating more.
  for(const c of available)c.remove();
+ for(let i=0;i<count;i++){
+  if(!next[i])next[i]=available.pop()||movieCard();
+  bindMovie(next[i],r.items[start+i])
+ }
  s.line.style.justifyContent=count===4?'space-between':'flex-start';
  for(let i=0;i<count;i++){
   const c=next[i];c.style.marginRight=count<4?'1.5vw':'';

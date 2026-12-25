@@ -34,6 +34,9 @@ public final class VardenCard extends View {
     private String displayTitle="",displayBody="";
     private float numberX;
     private int accent=-1;
+    // UI thread only. SystemUI removes its small window on timeout, so keep
+    // one immutable-by-convention, text-free background across shows.
+    private static Bitmap neutralPlate;
     private Bitmap plate,composite;
     private boolean dirty=true;
 
@@ -64,6 +67,7 @@ public final class VardenCard extends View {
     @Override protected void onSizeChanged(int w,int h,int oldW,int oldH) {
         super.onSizeChanged(w,h,oldW,oldH);
         preparePlate();
+        prepareComposite();
     }
     // One background per visible view, rasterized at the panel's actual pixel size.
     // Volume, mute and ordinary notices all use the same material.
@@ -72,6 +76,12 @@ public final class VardenCard extends View {
         if(w<=0||h<=0||kind<0)return;
         int tone=kind==DONE||kind==WARNING?kind:INFO;
         if(plate!=null&&accent==tone&&w==plate.getWidth()&&h==plate.getHeight())return;
+        if(tone==INFO&&neutralPlate!=null&&w==neutralPlate.getWidth()&&h==neutralPlate.getHeight()){
+            plate=neutralPlate;
+            accent=tone;
+            dirty=true;
+            return;
+        }
         int light=tone==DONE?0xff58ead5:tone==WARNING?0xffffc38b:0xff7ddaff;
         int dark=tone==DONE?0xff076d89:tone==WARNING?0xffac536b:0xff4458cc;
         Shader disc=new LinearGradient(29,20,61,73,light,dark,CLAMP);
@@ -86,6 +96,7 @@ public final class VardenCard extends View {
         paint(Color.WHITE,rim,1.3f);c.drawRoundRect(body,27,27,p);
         paint(Color.WHITE,disc,0);c.drawCircle(45,46,25,p);
         paint(0x80e8ffff,null,1);c.drawCircle(45,46,25,p);
+        if(tone==INFO&&layer.getAllocationByteCount()<=1536*1024)neutralPlate=layer;
         plate=layer;
         accent=tone;
         dirty=true;
@@ -114,6 +125,7 @@ public final class VardenCard extends View {
         kind=icon;percent=value;title=heading;bodyText=message;
         preparePlate();
         dirty=true;
+        prepareComposite();
         setContentDescription(heading+"  "+(value<0?message:percentage));
         invalidate();
     }
@@ -130,26 +142,29 @@ public final class VardenCard extends View {
         p.setStyle(width>0?Paint.Style.STROKE:Paint.Style.FILL);
     }
     private void line(Canvas c,float x,float y,float a,float b){c.drawLine(x,y,a,b,p);}
-    protected void onDraw(Canvas c) {
+    // Stage an already-sized static card before the next traversal. Never
+    // queue an upload for each intermediate position of the animated knob.
+    private void prepareComposite(){
+        if(!dirty||plate==null||slide.isStarted()||getWidth()==0||getHeight()==0)return;
+        if(composite==null||composite.getWidth()!=getWidth()||composite.getHeight()!=getHeight()){
+            composite=Bitmap.createBitmap(getWidth(),getHeight(),Bitmap.Config.ARGB_8888);
+            composite.setDensity(Bitmap.DENSITY_NONE);
+        }else composite.eraseColor(Color.TRANSPARENT);
+        render(new Canvas(composite));
+        dirty=false;
+        if(isHardwareAccelerated())composite.prepareToDraw();
+    }
+    @Override protected void onDraw(Canvas c) {
         if(plate==null)preparePlate();
         if(plate==null)return;
-        // For a one-shot overlay submit one texture instead of individual
-        // gradients, paths, arcs and glyphs while a video surface is active.
-        // During key repeat keep the native sliding knob, without re-uploading
-        // a bitmap for every intermediate position.
         if(slide.isStarted()){
+            int save=c.save();
             render(c);
+            c.restoreToCount(save);
             return;
         }
-        if(dirty){
-            if(composite==null||composite.getWidth()!=getWidth()||composite.getHeight()!=getHeight()){
-                composite=Bitmap.createBitmap(getWidth(),getHeight(),Bitmap.Config.ARGB_8888);
-                composite.setDensity(Bitmap.DENSITY_NONE);
-            }else composite.eraseColor(Color.TRANSPARENT);
-            render(new Canvas(composite));
-            dirty=false;
-        }
-        c.drawBitmap(composite,0,0,null);
+        prepareComposite();
+        if(composite!=null)c.drawBitmap(composite,0,0,null);
     }
     private void render(Canvas c){
         c.drawBitmap(plate,0,0,null);
@@ -183,6 +198,13 @@ public final class VardenCard extends View {
         // Text and level are readable in the very first frame; only position animates.
         // Keep the displacement inside the transparent edge of a SystemUI window.
         setAlpha(1f);
+        // A volume key must not start a second animation on the video surface.
+        // Repeated levels still use the slider. Keep the entrance for notices.
+        if(kind==AUDIO||kind==MUTED){
+            setTranslationY(0);
+            setVisibility(VISIBLE);
+            return;
+        }
         if(getVisibility()!=VISIBLE)setTranslationY(-3*scale);
         setVisibility(VISIBLE);
         animate().translationY(0).setDuration(120).setInterpolator(easing).start();

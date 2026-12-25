@@ -365,28 +365,40 @@ def browse_test(browser,width):
  result=p.evaluate("""()=>{
   library('Иви');
   const real=window.Image,create=document.createElement,bar=$('#actions').firstChild;
-  let images=0,buttons=0,steps=0;const created=[];
-  window.Image=function(...args){images++;const pic=new real(...args);created.push(pic);return pic};
+  let images=0,buttons=0,steps=0;
+  const slots=[...document.querySelectorAll('.card img')];
+  window.Image=function(...args){images++;return new real(...args)};
   document.createElement=function(t,...args){if(t==='button')buttons++;return create.call(this,t,...args)};
   try{
    for(let i=0;i<80;i++){
-    const before=[...document.querySelectorAll('.card')];
+    const before=[...document.querySelectorAll('.card')],programs=before.map(c=>c.movie.target);
     const expected=i<40?i+1:79-i;
     key(i<40?'Right':'Left');
     const cards=[...document.querySelectorAll('.card')];
-    const overlap=before.filter(c=>cards.includes(c)).length;
+    const overlap=before.filter((c,j)=>cards.includes(c)&&c.movie.target===programs[j]).length;
     if(overlap===3)steps++;
-    if(cards.length!==4||overlap<3||bar!==$('#actions').firstChild||
+    if(cards.length!==4||overlap<3||!cards.every(c=>slots.includes(c.querySelector('img')))||
+       bar!==$('#actions').firstChild||
        col!==expected||$('.card.focus span').textContent!=='Фильм '+expected||
        $('h1').textContent!=='Фильм '+expected)throw Error('Incorrect selection at '+i);
    }
-   window.scrolled=created;return {buttons,images,steps}
+   window.scrolled=slots;return {buttons,images,steps}
   }finally{window.Image=real;document.createElement=create}
  }""")
- assert result=={'buttons':78,'images':78,'steps':78},result
+ assert result=={'buttons':0,'images':0,'steps':78},result
  p.locator('footer .card img[src]').nth(3).wait_for(state="attached",timeout=6000)
- assert p.evaluate("scrolled.filter(i=>i.hasAttribute('src')).length===4&&scrolled.every(i=>i.isConnected===i.hasAttribute('src'))"),"Downloaded cards skipped between frames"
- p.evaluate("key('Right');key('Right');pauseUI()")
+ assert p.evaluate("scrolled.length===4&&scrolled.every(i=>i.isConnected&&i.hasAttribute('src'))&&shelfDOM.buttons.every((c,i)=>c.picture.src===art(ch[i]))"),"Incorrect recycled image source"
+ p.locator('footer .card img:not([hidden])').nth(3).wait_for(state="visible",timeout=6000)
+ assert p.evaluate("""()=>{
+  const edge=$('.card');
+  ch[4].progress=0;syncFeeds();key('Right');key('Right');edge.click();
+  if(edge!==shelfDOM.buttons[3]||edge.querySelector('.track')||calls.pop()!=='program4'||
+     !edge.picture.hidden||edge.picture.hasAttribute('src'))return false;
+  key('Left');
+  return edge===shelfDOM.buttons[0]&&edge.querySelector('.track i').style.width==='1%'&&
+         edge.caption.textContent==='Фильм 0'
+ }"""),"Recycled click, artwork or progress belonged to a previous program"
+ p.evaluate("key('Right');pauseUI()")
  p.wait_for_timeout(80)
  assert p.evaluate("shelfFrame===null && !!shelfDOM.buttons[3].pendingPic")
  p.evaluate("resumeUI()")
@@ -453,7 +465,7 @@ def browse_test(browser,width):
  assert p.evaluate("recentPreviews.size===0&&!modal")
  assert not errors,errors
  p.close()
- print('PASS',width,'80 arrows, 78 new cards, 4 final image sources, live actions, stable clock, bounded Settings image cache')
+ print('PASS',width,'80 arrows, 78 edge moves with 0 new buttons or images, 4 final image sources, live actions, stable clock, bounded Settings image cache')
 
 def feedback_test(browser,width):
  p=browser.new_page(viewport={"width":width,"height":int(width*9/16)},reduced_motion="reduce")

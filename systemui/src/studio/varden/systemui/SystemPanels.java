@@ -40,27 +40,33 @@ public final class SystemPanels {
         try{wm.removeViewImmediate(old);}catch(RuntimeException ignored){}
         return true;
     }
-    private VardenCard attach(int type,boolean volume){
+    private VardenCard panel(){
         if(shown!=null)return shown;
         VardenCard card=new VardenCard(context);
         card.hideNow();
+        return card;
+    }
+    private void attach(VardenCard card,int type,boolean volume){
+        // Set the contents before revealing and measuring the window. A volume
+        // indicator only animates its level, a banner also gets an entrance.
+        card.reveal();
+        if(card==shown)return;
         WindowManager.LayoutParams p=new WindowManager.LayoutParams(-2,-2,type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
             |WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,PixelFormat.TRANSLUCENT);
         p.gravity=Gravity.TOP|(volume?Gravity.CENTER_HORIZONTAL:Gravity.END);
         p.x=volume?0:card.margin();p.y=card.margin();
         p.setTitle(volume?"VardenVolume":"VardenNotice");
-        // Resolve WRAP_CONTENT with the card visible on the first WindowManager traversal.
-        card.reveal();
         wm.addView(card,p);shown=card;
-        return card;
     }
     /** The controller keeps its normal timeout, audio routing and emergency warning. */
     public boolean volume(int type,int min,int max,int value,boolean muted){
         try{
             if(!television(context)||max<=min||wm==null||
                 context.getSystemService(AccessibilityManager.class).isTouchExplorationEnabled())return false;
-            attach(type,true).volume(min,max,value,muted);
+            VardenCard panel=panel();
+            panel.volume(min,max,value,muted);
+            attach(panel,type,true);
             return true;
         }catch(RuntimeException ignored){clear();return false;}
     }
@@ -94,7 +100,9 @@ public final class SystemPanels {
             }
             int ms=context.getSystemService(AccessibilityManager.class)
                 .getRecommendedTimeoutMillis(4300,AccessibilityManager.FLAG_CONTENT_TEXT);
-            attach(type,false).notice(VardenCard.INFO,"Новое уведомление",source);
+            VardenCard panel=panel();
+            panel.notice(VardenCard.INFO,"Новое уведомление",source);
+            attach(panel,type,false);
             notificationKey=sbn.getKey();lastBanner=now;
             timer.removeCallbacks(timeout);timer.postDelayed(timeout,ms);
         }catch(Exception ignored){clear();}
