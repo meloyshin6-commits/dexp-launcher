@@ -75,7 +75,7 @@ function listFor(a){
 function service(m){return (brands[m.service]||[])[0]||m.provider||''}
 function networkChanged(){
  if(!active)return;let next=tv.online();if(next===connected)return;
- connected=next;sys=details();slide=0;if(!next&&view){zone='dock';view=0}syncFeeds();if(modal&&modal.search)findScreen(0);
+ connected=next;sys=details();slide=0;if(!next&&view){zone='dock';view=0}syncFeeds();
  if(modal?.panel==='settings')settings(modal.pos,true);
  if(next)tv.reload();
  if(!prefs.hideNetwork&&!['learn','probe'].includes(modal?.panel))
@@ -126,7 +126,8 @@ function syncFeeds(resuming=false){
    let i=rows[r].items.findIndex(m=>sameMovie(m,selected));if(i>=0){row=r;col=i}
   }
  }
- clock();render();schedule()
+ clock();render();schedule();
+ if(modal?.search)findScreen(modal.pos)
 }
 function rebuild(){
  rows=[];function add(name,items){if(items.length)rows.push({name,items})}
@@ -211,17 +212,18 @@ function movieCard(){
  c.append(pic,overlay);c.onclick=()=>play(c.movie);
  return c
 }
+function resetMovieArt(c){
+ const pic=c.picture;
+ pic.hidden=true;c.failed=false;c.pictureURL='';
+ c.pendingPic=c.movie.image?pic:null;
+ if(pic.hasAttribute('src'))pic.removeAttribute('src')
+}
 function bindMovie(c,x){
  const prev=c.movie;
  if(prev===x)return;
  c.movie=x;
  writeLabel(c.provider,service(x));writeLabel(c.caption,x.name||'');
- if(!prev||prev.image!==x.image||c.failed){
-  const pic=c.picture;
-  pic.hidden=true;c.failed=false;c.pictureURL='';
-  if(pic.hasAttribute('src'))pic.removeAttribute('src');
-  c.pendingPic=x.image?pic:null
- }
+ if(!prev||prev.image!==x.image||c.failed)resetMovieArt(c);
  if(x.progress>0){
   if(!c.track){
    c.track=el('div','track');
@@ -363,6 +365,12 @@ function pauseUI(){
  flushArrows();
  lastHorizontal=-Infinity;$('footer').classList.remove('repeating');
  if(shelfFrame!==null){cancelAnimationFrame(shelfFrame);shelfFrame=null}
+ // Native Home cancels downloads on pause. Unchanged rows now survive resume,
+ // so explicitly requeue just incomplete images. Keep successfully decoded ones.
+ if(shelfDOM)for(const c of shelfDOM.buttons){
+  if(c.movie.image&&!c.pendingPic&&(c.failed||!c.picture.complete||!c.picture.naturalWidth))
+   resetMovieArt(c)
+ }
  active=false;clearInterval(timeTask);clearInterval(netTask);clearInterval(rotate);
  clearTimeout(dialTimer);clearTimeout(previewTask);clearTimeout(delay);artSeq++;recentPreviews.clear();
  if(modal&&(modal.learn!=null||modal.probe))closeMenu();
@@ -653,6 +661,7 @@ function findScreen(pos){
   m.keys=Array.from(layout[lang]).concat([lang?'АБВ':'ABC / 123','Пробел','Стереть']);
   m.keys.forEach((v,i)=>writeLabel(m.letters[i],v))
  }
+ if(pos>=39+found.length)pos=0;
  m.found=found;m.pos=pos;
  writeLabel(m.heading,query?query+'▏':'Поиск фильмов и приложений');
  writeLabel(m.hint,connected?'Поиск по установленным приложениям и загруженным подборкам':'Офлайн · поиск по установленным приложениям');

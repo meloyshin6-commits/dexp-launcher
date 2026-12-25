@@ -549,6 +549,50 @@ def feedback_test(browser,width):
  p.close()
  print('PASS',width,'independent tones, muted and hidden notices, network deduplication, volume preview, bookmark selection')
 
+def return_art_test(browser,width):
+ p=browser.new_page(viewport={"width":width,"height":width*9//16},reduced_motion="reduce")
+ errors=[]
+ p.on('pageerror',lambda e:errors.append(str(e)))
+ totals={};pending=[]
+ def intercept(route):
+  k=route.request.url.rsplit('%2F',1)[-1]
+  totals[k]=totals.get(k,0)+1
+  if k=='1' and totals[k]==1:
+   route.abort()
+  elif k=='2' and totals[k]==1:
+   pending.append(route)
+  else:
+   route.fulfill(path=ROOT/'Setup/assets/intro/grid.webp',content_type='image/webp',
+                 headers={'Cache-Control':'no-store'})
+ p.route('https://art.varden.invalid/**',intercept)
+ p.add_init_script(MOCK+"""prefsData='{"fixed":true}';items={};
+ ch=Array.from({length:4},(_,i)=>({pkg:"unit.test.0",name:"Фильм "+i,
+      image:"https://test.invalid/"+i,target:"test"+i}));""")
+ p.goto((ROOT/'home/assets/index.html').as_uri())
+ p.evaluate("library('Иви')")
+ for _ in range(160):
+  if pending and p.evaluate("shelfDOM.buttons[1].failed && !shelfDOM.buttons[3].picture.hidden"):break
+  p.wait_for_timeout(25)
+ else:raise AssertionError(('No controlled failure',totals,errors))
+ assert p.evaluate("""()=>{
+  window.readyCover=shelfDOM.buttons[3].picture;
+  pauseUI();
+  const [a,b,c,d]=shelfDOM.buttons;
+  return b.pendingPic&&c.pendingPic&&!d.pendingPic&&d.picture===readyCover&&!readyCover.hidden
+ }"""),'An interrupted cover was dropped or a ready cover discarded'
+ pending[0].abort()
+ p.evaluate('resumeUI()')
+ p.locator('footer .card img:not([hidden])').nth(3).wait_for(state='visible',timeout=6000)
+ assert p.evaluate("""()=>{
+  const [a,b,c,d]=shelfDOM.buttons;
+  return d.picture===readyCover&&!b.failed&&!c.failed&&!b.pendingPic&&!c.pendingPic&&
+   b.picture.src===art(ch[1])&&c.picture.src===art(ch[2])&&shelfDOM.buttons.every(x=>x.picture.naturalWidth===864)
+ }"""),'Wrong poster or stale request after playback'
+ assert [totals.get(k) for k in ('1','2','3')]==[2,2,1],(totals,errors)
+ assert not errors,errors
+ p.close()
+ print('PASS',width,'return to unchanged shelf, retried failed and interrupted artwork once, ready cover retained')
+
 def interaction_test(browser,width):
  p=browser.new_page(viewport={"width":width,"height":width*9//16})
  errors=[]
@@ -629,8 +673,14 @@ def interaction_test(browser,width):
       document.querySelectorAll('.finder button.focus').length!==1)return false;
    net=false;networkChanged();
    if($('.hits button')||!$('.hits p')||$('.finder')!==panel)return false;
-   net=true;networkChanged();savedHits[0].click();
-   return !modal&&calls.at(-1)==='test3'
+   net=true;networkChanged();
+   hoverTV(savedHits[0]);
+   ch[3].target='updated';syncFeeds();
+   if(modal.pos!==39||$('.hits .focus')!==savedHits[0])return false;
+   const prior=ch;ch=[];syncFeeds();
+   if(modal.pos!==0||$('.hits button')||!letters[0].classList.contains('focus'))return false;
+   ch=prior;syncFeeds();savedHits[0].click();
+   return !modal&&calls.at(-1)==='updated'
   }finally{document.createElement=create}
  }"""),"Search layout, result reuse, offline status or click target"
  assert not errors,errors
@@ -641,6 +691,7 @@ if __name__=="__main__":
  with sync_playwright() as pw:
   b=pw.chromium.launch(executable_path=os.getenv('CHROME','/usr/bin/chromium'),args=['--disable-gpu'])
   for w in [1280,1920]:
+   return_art_test(b,w)
    interaction_test(b,w)
    cold_settings_test(b,w)
    feedback_test(b,w)

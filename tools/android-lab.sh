@@ -334,6 +334,7 @@ timeout 40 adb shell input keyevent 3
 sleep 2
 shot 12-resume "studio.varden.tv"
 mem resumed
+timeout 25 adb logcat -d -s VardenHome:D | grep -F 'Warm resume, refreshing TV channels' | tail -2 || true
 
 # Exercise the shelf and the settings transitions. Android reports host
 # software-rendered frames here, not the SoC or third-party video playback.
