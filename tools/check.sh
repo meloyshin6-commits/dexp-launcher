@@ -16,6 +16,7 @@ SYSTEM_JAR=$(bash tools/system-sdk.sh "$d")
 python3 tests/tv_audio.py
 python3 tests/menu_frames.py --test
 bash -n firmware/build.sh
+python3 tests/review_h618_test.py
 python3 tests/dz432_build_test.py
 node --check home/assets/ui.js
 node --check home/assets/controls.js
