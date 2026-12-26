@@ -1,0 +1,28 @@
+name: TX68 6521 reference survey
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/fetch_tx68.py'
+      - 'tools/review_tx68_6521.py'
+permissions:
+  contents: read
+jobs:
+  survey:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check format reader and public download rules without network
+        run: |
+          python3 -B tests/fetch_tx68_test.py
+          python3 -B tests/review_tx68_6521_test.py
+      - name: Check public ATV 6521 ZIP and inspect embedded board data without executing it
+        shell: bash
+        run: |
+          set -euo pipefail
+          ulimit -v 8388608
+          python3 -Bu tools/review_tx68_6521.py --public-6521

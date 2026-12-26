@@ -21,6 +21,9 @@ python3 tests/review_dz432_test.py
 python3 tests/simulate_dz432_test.py
 python3 tests/vendor_test.py
 python3 tests/ota_test.py
+python3 tests/ota_transport_test.py
+python3 tests/review_tx68_6521_test.py
+python3 tests/fetch_tx68_test.py
 python3 tests/dz432_build_test.py
 node --check home/assets/ui.js
 node --check home/assets/controls.js
