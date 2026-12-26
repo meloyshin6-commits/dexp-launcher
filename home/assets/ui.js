@@ -153,7 +153,12 @@ function picture(m){
   let img=new Image();img.onload=()=>{if(!active||seq!==artSeq)return;if(img.naturalHeight>img.naturalWidth)img.className='portrait';
   while(scene.children.length>1)scene.removeChild(scene.firstChild);
   scene.appendChild(img);setTimeout(()=>{if(seq===artSeq)while(scene.children.length>1)scene.removeChild(scene.firstChild)},420)};
-  img.onerror=()=>{if(seq===artSeq){scene.innerHTML='';current='';let a=dock[idx];if(a&&a!==grid){$('#identity').innerHTML='';$('#identity').appendChild(tile(a))}}};img.src=art(m);
+  img.onerror=()=>{if(seq===artSeq){scene.innerHTML='';current='';let a=dock[idx];if(a&&a!==grid){$('#identity').innerHTML='';$('#identity').appendChild(tile(a))}}};
+  // A slow local dock asset can keep the document loading past the delay.
+  // Don't let a network poster hold up WebView.onPageFinished and input.
+  const request=()=>{if(active&&seq===artSeq)img.src=art(m)};
+  if(document.readyState==='complete')request();
+  else window.addEventListener('load',request,{once:true})
  },rapid?(prefs.light?165:140):66)
 }
 // A D-pad move can change just the focused control. Retain the decoded
@@ -183,7 +188,14 @@ function tile(a){
  let b=brands[a.service],t=el('button','tile');
  if(b){
   t.style.backgroundImage='linear-gradient(140deg,'+b[1]+','+b[2]+')';t.style.setProperty('--glow',b[1]+'87');t.style.fontSize=b[3]+'vw';
-  if(a.service==='grid'){t.setAttribute('aria-label','Все приложения');t.innerHTML=icon('grid')}
+  if(a.service==='grid'){
+   t.setAttribute('aria-label','Все приложения');t.innerHTML=icon('grid');
+   // Leave the vector in place if the optional dock artwork cannot load.
+   if(a===grid){
+    const mark=el('img','dock-mark');mark.alt='';
+    mark.onload=()=>t.replaceChildren(mark);mark.src='dock/mosaic.webp'
+   }
+  }
   else if(a.service==='yt')t.innerHTML='<span style="color:#111"><b style="background:red;color:white;padding:.05em .36em;border-radius:.34em;font-size:.73em">▶</b> YouTube</span>';
   else t.textContent=b[0];
   if(a.web)t.appendChild(el('span','badge','Веб'));

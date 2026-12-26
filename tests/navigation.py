@@ -148,6 +148,56 @@ def studio_test(browser,width):
  p.close()
  print('PASS',width,'offline artwork, rapid input, clock, time zone and panel close')
 
+def dock_art_test(browser,width):
+ # In the online case the local texture is late and the network poster
+ # stays pending. Neither a stalled poster nor missing art may trap focus.
+ for unavailable in (False,True):
+  p=browser.new_page(viewport={"width":width,"height":width*9//16},reduced_motion="reduce")
+  errors=[];requests=[];cover=[];posters=[]
+  p.on("pageerror",lambda e:errors.append(str(e)))
+  p.add_init_script(MOCK+("net=false" if unavailable else ""))
+  def serve(route):
+   url=route.request.url
+   if url.startswith("https://art.varden.invalid/"):
+    posters.append(route);return
+   path=url.removeprefix("https://tv.varden.invalid/")
+   if path in ("dock/cover.webp","dock/mosaic.webp"):
+    requests.append(path)
+    if unavailable:return route.abort()
+    if path=="dock/cover.webp":cover.append(route);return
+   elif path not in ("index.html","ui.css","ui.js","controls.js"):
+    errors.append(path);return route.abort()
+   route.fulfill(path=ROOT/"home/assets"/path)
+  p.route("**/*",serve)
+  p.goto("https://tv.varden.invalid/index.html",wait_until="domcontentloaded")
+  if unavailable:
+   p.wait_for_load_state()
+   assert p.locator("footer .tile:last-child svg").count()==1
+  else:
+   p.locator("footer .dock-mark").wait_for(state="attached",timeout=5000)
+   p.wait_for_timeout(220) # longer than the first poster delay
+   assert len(cover)==1 and not posters
+   cover.pop().fulfill(path=ROOT/"home/assets/dock/cover.webp",content_type="image/webp")
+   p.wait_for_load_state(timeout=5000)
+   for _ in range(160):
+    if posters:break
+    p.wait_for_timeout(25)
+   assert len(posters)==1 and p.evaluate("document.readyState==='complete'")
+   assert p.evaluate("getComputedStyle($('footer .tile'),'::before').backgroundImage.includes('dock/cover.webp')")
+  p.evaluate("""()=>{
+   window.lastTile=$('footer .tile:last-child');
+   for(let i=0;i<24;i++){key('Right',true);key('Left',true)}
+   key('Left',true);key('Enter',true)
+  }""")
+  assert p.evaluate("modal.label==='Приложения'&&calls.length===0")
+  p.evaluate("key('Escape')")
+  assert p.evaluate("!modal&&lastTile===$('footer .focus')&&dock[idx]===grid")
+  assert sorted(requests)==["dock/cover.webp","dock/mosaic.webp"],requests
+  for route in posters:route.abort()
+  assert not errors,errors
+  p.close()
+ print("PASS",width,"delayed local texture, pending poster, stable focus, grid fallback and return")
+
 def cold_settings_test(browser,width):
  p=browser.new_page(viewport={"width":width,"height":width*9//16})
  errors=[]
@@ -693,6 +743,7 @@ if __name__=="__main__":
   for w in [1280,1920]:
    return_art_test(b,w)
    interaction_test(b,w)
+   dock_art_test(b,w)
    cold_settings_test(b,w)
    feedback_test(b,w)
    test(b,w)

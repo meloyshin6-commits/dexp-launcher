@@ -626,13 +626,16 @@ def gear():
  for r in range(21,46):
   ring('Turning',0,0,.66,r*.019,.002,chrome)
 
-def grid():
- soft_light();orient(21,-26,-13)
- films=[
+def grid_films():
+ return [
   ([(.2,'8541ff'),(.39,'2521d0'),(.61,'053cde'),(.825,'008bf9'),(1,'01e3ff')],'3558d9'),
   ([(.2,'e21b82'),(.45,'fa164a'),(.68,'f53230'),(.875,'ff6839'),(1,'ffbe51')],'ee4b59'),
   ([(.2,'014d87'),(.44,'008aa2'),(.69,'00ae93'),(.87,'12dfb2'),(1,'70ffcf')],'0da6ad'),
   ([(.2,'3f1eaf'),(.4,'5b19dc'),(.6,'9d32fc'),(.805,'c648f9'),(1,'ff92eb')],'8445d4')]
+
+def grid():
+ soft_light();orient(21,-26,-13)
+ films=grid_films()
  for i,(x,y) in enumerate([(-1.367,1.367),(1.367,1.367),(-1.367,-1.367),(1.367,-1.367)]):
   z=[0,.31,-.13,.108][i]
   jewel(x,y,z,1.222,*films[i],square=True)
@@ -685,3 +688,74 @@ def sound():
   for end in (path[0],path[-1]):orb('Polished edge',*end,.128,m)
 if args.design=='sound':
  sound();save_render(args.design)
+
+def dock_glass():
+ # A front view of the dock key. Match 14.04 × 9.05 vw, corner radius 1.6 vw.
+ # Bake only the reflections and bevel. App colours and labels remain live.
+ soft_light()
+ w,h,r=7.02,4.525,.8
+ R.resolution_y=round(args.size*h/w);camera.ortho_scale=w
+ worldbg.inputs[0].default_value=(.083,.13,.205,1)
+ worldbg.inputs[1].default_value=.41
+ light('Ceiling strip',(-1.4,4.6,4.2),445,'e7f7ff',5.5,.44)
+ light('Low strip',(3.1,-4.5,2.7),210,'a4ccff',2.3,.24)
+ light('Soft reflection',(-2.55,3.7,11.0),315,'edf8ff',4.2,2.45)
+ light('Low silver line',(-2.3,-5.6,3.15),295,'e2f6ff',2.8,.42)
+ light('Corner kick',(5,-2.8,4.9),110,'ffecec',1,2.6)
+ # Concentric rings form a turned lip and a gently convex surface.
+ # The third coordinate is the opacity printed into a separate render pass.
+ profile=[(0,-.21,.74),(.016,-.13,.81),(.043,-.061,.70),
+          (.07,-.033,.51),(.089,-.043,.47),(.104,-.048,.43),
+          (.118,-.022,.42),(.144,.023,.37),(.18,.055,.35),
+          (.236,.083,.29),(.31,.105,.19),(.42,.119,.14),(.61,.141,.09),
+          (.79,.155,.052),(1.15,.176,.015),(1.69,.184,0),(2.1,.185,0)]
+ vertices=[];faces=[];weights=[]
+ steps=32; stride=4*(steps+1)
+ for j,(d,z,opacity) in enumerate(profile):
+  radius=max(r-d,.60*(h/2-d)/(h/2))
+  for quadrant in range(4):
+   sx=1 if quadrant in (0,3) else -1
+   sy=1 if quadrant<2 else -1
+   for k in range(steps+1):
+    a=(quadrant+k/steps)*pi/2
+    x=sx*(w/2-d-radius)+radius*cos(a)
+    y=sy*(h/2-d-radius)+radius*sin(a)
+    # A slight variation along the edge keeps reflections off-axis.
+    vertices.append((x,y,z+.011*x*y-.004*x*x-.003*y*y))
+    weights.append(opacity)
+  if j:
+   start=stride*(j-1)
+   for i in range(stride):
+    t=start+(i+1)%stride
+    faces.append((start+i,t,t+stride,start+i+stride))
+ faces.append(tuple(range(len(vertices)-stride,len(vertices))))
+ m=mat('Specular shell','ecf5ff',.985,.108,.1)
+ obj=mesh('Dock · continuous bevel',vertices,faces,m)
+ for p in obj.data.polygons:p.use_smooth=True
+ weight=obj.data.attributes.new('coverage','FLOAT','POINT')
+ weight.data.foreach_set('value',weights)
+ # Use deterministic coverage instead of sampling a noisy transparent BSDF.
+ layer=b.context.view_layer
+ aov=layer.aovs.add();aov.name='Coverage';aov.type='VALUE'
+ tree=m.node_tree;attribute=tree.nodes.new('ShaderNodeAttribute')
+ attribute.attribute_name='coverage';attribute.location=(-400,-280)
+ ao=tree.nodes.new('ShaderNodeOutputAOV');ao.aov_name='Coverage';ao.location=(-120,-280)
+ tree.links.new(attribute.outputs['Fac'],ao.inputs['Value'])
+ S.use_nodes=True;tree=S.node_tree;tree.nodes.clear()
+ source=tree.nodes.new('CompositorNodeRLayers');source.location=(-460,0)
+ alpha=tree.nodes.new('CompositorNodeSetAlpha');alpha.mode='APPLY';alpha.location=(-160,0)
+ end=tree.nodes.new('CompositorNodeComposite');end.location=(110,0)
+ tree.links.new(source.outputs['Image'],alpha.inputs['Image'])
+ tree.links.new(source.outputs['Coverage'],alpha.inputs['Alpha'])
+ tree.links.new(alpha.outputs[0],end.inputs[0])
+
+def dock_mosaic():
+ # Four plain glass keys. The printed symbols on the setup artwork would
+ # be too fine to read at dock size.
+ soft_light();camera.ortho_scale=5.68;orient(8,-9,-5)
+ for i,(x,y) in enumerate([(-1.36,1.36),(1.36,1.36),(-1.36,-1.36),(1.36,-1.36)]):
+  jewel(x,y,[0,.19,-.1,.07][i],1.204,*grid_films()[i],square=True)
+
+if args.design in ('cover','mosaic'):
+ (dock_glass if args.design=='cover' else dock_mosaic)()
+ save_render(args.design)
