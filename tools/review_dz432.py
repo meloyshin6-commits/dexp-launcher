@@ -160,7 +160,13 @@ def review(*, dtb=None, vendor_boot=None, dtbo=None, gpt=None, fex=None, radio=N
         base_chips = {chip for tree in report.get("base", []) for chip in tree["pmic"]}
         overlay_chips = {chip for tree in report["overlays"] for chip in tree["pmic"]}
         if base_chips and overlay_chips - base_chips:
-            issues.append("Overlay names a different power controller. Check actual overlay selection")
+            issues.append("Overlay changes power controller binding. Check actual overlay selection")
+    for group in ("base", "overlays"):
+        for index, tree in enumerate(report.get(group, [])):
+            for path, node in tree["power_nodes"].items():
+                if node["axp313a_evidence"] == "other":
+                    issues.append(f"{group}[{index}] {path} names {node['compatible'][0]}. "
+                                  "Check against photographed AXP313A and effective tree")
     if radio:
         report["radio"] = radio_files(radio, issues)
     for entry in report.get("base", []):

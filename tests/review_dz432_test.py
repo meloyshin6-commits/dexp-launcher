@@ -19,7 +19,7 @@ def cells(*values):
     return pack(">" + "I" * len(values), *values)
 
 
-def fdt(overlay=False, controller=7, handle=7, panel=None):
+def fdt(overlay=False, controller=7, handle=7, panel=None, supply=None, local=False, pmic=None):
     names, data = bytearray(), bytearray()
 
     def node(name):
@@ -37,12 +37,28 @@ def fdt(overlay=False, controller=7, handle=7, panel=None):
     if overlay:
         node("fragment@1")
         node("__overlay__")
-        prop("compatible", b"x-powers,axp806\0")
-        data.extend(cells(2, 2))
-    else:
-        node("pmu")
-        prop("compatible", b"x-powers,axp1530\0")
+    node("pmu")
+    prop("compatible", pmic or (b"x-powers,axp806\0" if overlay else b"x-powers,axp1530\0"))
+    prop("reg", cells(0x36))
+    node("key")
+    prop("compatible", b"x-powers,axp1530-pek\0")
+    data.extend(cells(2))
+    node("regulator")
+    prop("phandle", cells(13))
+    prop("regulator-name", b"axp806-dcdca\0" if overlay else b"axp1530-dcdc2\0")
+    data.extend(cells(2, 2))
+    if supply is not None:
+        node("cpu")
+        prop("cpu-supply", cells(supply))
         data.extend(cells(2))
+    if overlay:
+        data.extend(cells(2, 2))
+        if local:
+            for name in ("__local_fixups__", "fragment@1", "__overlay__", "cpu"):
+                node(name)
+            prop("cpu-supply", cells(0))
+            data.extend(cells(2, 2, 2, 2))
+    else:
         node("pio")
         prop("phandle", cells(controller))
         prop("compatible", b"allwinner,sun50iw9-pinctrl\0")
@@ -192,6 +208,32 @@ class BoardFiles(unittest.TestCase):
         with patch.object(dt, "TX68", sha256(blob).hexdigest()):
             report = board.review(vendor_boot=self.save("vendor_boot", vendor(blob)))
         self.assertTrue(any("TX68" in issue for issue in report["issues"]))
+
+    def test_photo_marking_and_bsp_name_are_distinct_evidence(self):
+        for suffix, evidence in ((b"313a", "marking"), (b"1530", "possible_bsp_name"),
+                                 (b"323", "other")):
+            fixture = fdt(supply=13, pmic=b"x-powers,axp" + suffix + b"\0")
+            report = board.review(dtb=self.save("base", fixture))
+            data = report["base"][0]
+            self.assertEqual(data["pmic"], ["x-powers,axp" + suffix.decode()])
+            self.assertEqual(data["power_nodes"]["/pmu"]["reg"], 0x36)
+            self.assertEqual(data["power_nodes"]["/pmu"]["axp313a_evidence"], evidence)
+            self.assertEqual(data["cpu_supplies"]["/cpu"], ["axp1530-dcdc2"])
+            self.assertFalse(report["usb_ready"])
+            self.assertEqual(report["board_revision"], "unverified")
+        self.assertIsNone(dt.trees(fdt(supply=99))[0]["cpu_supplies"]["/cpu"])
+
+    def test_power_overlay_separate_even_at_same_address(self):
+        for local in (False, True):
+            report = board.review(dtb=self.save("base", fdt(supply=13)),
+                                  dtbo=self.save("overlay", fdt(True, supply=13, local=local)))
+            overlay = report["overlays"][0]
+            path = "/fragment@1/__overlay__"
+            self.assertEqual(overlay["power_nodes"][path + "/pmu"]["axp313a_evidence"], "other")
+            self.assertEqual(overlay["cpu_supplies"][path + "/cpu"],
+                             ["axp806-dcdca"] if local else None)
+            self.assertFalse(report["overlays_applied"])
+            self.assertTrue(any("AXP313A" in issue for issue in report["issues"]))
 
     def test_gpt_integrity_and_geometry(self):
         sample = gpt(self.names)

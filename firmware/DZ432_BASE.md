@@ -48,13 +48,26 @@
 | Что проверили | Результат |
 | --- | --- |
 | Базовое дерево `sunxi.fex` из TX68 | Внутри находится DTB. Модель `sun50iw9` и обе строки совместимости совпали с диагностикой DZ-432. Контроллер `sdmmc@4022000` с шиной 8 бит помечен как отключённый. На приставке работает eMMC BJTD4R. Нужен результат после правок загрузчика. |
-| Питание | В DTB указан AXP1530, в отдельном `p1.dtbo` указан AXP806. В [исходнике наложения](https://github.com/minhdangoz/build/blob/9a3fdd65f3b438bf20839271b6d9644b106c9d89/tx68/android-pack/pack_out/p1.dts) идентификаторы платы приведены как пример. Какое наложение выбирается при старте, неизвестно. |
+| Питание | В DTB указан AXP1530, в отдельном `p1.dtbo` указан AXP806. [Проверка по маркировке AXP313A](#контроллер-питания-axp313a) выявила разные ссылки на питание процессора. В [исходнике наложения](https://github.com/minhdangoz/build/blob/9a3fdd65f3b438bf20839271b6d9644b106c9d89/tx68/android-pack/pack_out/p1.dts) идентификаторы платы приведены как пример. Какое наложение выбирается при старте, неизвестно. |
 | USB и карта памяти | Восемь узлов EHCI и OHCI в основном дереве ссылаются на один источник питания с управляющей линией PH8. Это четыре пары контроллеров. По ним нельзя установить число физических гнёзд. Вход карты PI16 с низким активным уровнем, сигнал пробуждения Bluetooth PG16 с высоким. Эта пара совпадает с p7l. При этом для HDMI-CEC в файле TX68 указано 0, в [p7l](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/longan/device/config/chips/h618/configs/p7l/linux-5.4/board.dts) указано 1. |
 | Таблица `sunxi_gpt.fex` | В основной GPT верны обе CRC32, найдено 25 разделов. Среди них все девять имён из диагностики. В заголовке указан диск 7,28 ГиБ. Один только том данных на DZ-432 показывал 25,7 ГиБ. Файл может быть шаблоном до расширения. Его размеры нельзя переносить на приставку. Резервной GPT в этом фрагменте нет. |
 | Четыре файла Android для p1, p2, p7, p7l | В [BoardConfig.mk](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/device/softwinner/apollo/BoardConfig.mk#L71) для упаковки подключается `system/sys_partition.fex`. У всех четырёх совпали с GPT TX68 порядок 25 имён и размеры 24 фиксированных разделов. Размер последнего `UDISK` в текстовых схемах не задан. |
 | Четыре файла из `longan/.../configs/<плата>/android/` | В каждом 17 разделов. Есть `super`, но нет восьми известных имён с суффиксами `_a` и `_b`. Использовать их как готовую схему DZ-432 нельзя. |
 
 [Автор проекта TX68](https://github.com/minhdangoz/build/blob/9a3fdd65f3b438bf20839271b6d9644b106c9d89/docs/TX68_HARDWARE.md#L294) описывает плату `m1k_go` и накопители HAG4a2 и CJNB4R. Маркировка BJTD4R на нашем устройстве пока не привязана к конкретной ревизии платы.
+
+### Контроллер питания AXP313A
+
+На макроснимке экземпляра DZ-432 от 26 декабря 2026 года видна маркировка `AXP313A`. [Allwinner](https://www.allwinnertech.com/index.php?a=index&c=product&id=129) указывает этот чип в линейке контроллеров питания. [Разработчики драйвера Linux](https://lists.openwall.net/linux-kernel/2023/05/24/2) отмечают, что в исходниках производителя для него, вероятно, использовано имя AXP1530. Это основание для проверки обоих обозначений. Подменять строку совместимости при сборке по одному снимку нельзя.
+
+В проверенном дереве Android 12 для H618 [конфигурация ядра](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/longan/kernel/linux-5.4/arch/arm64/configs/sun50iw9p1smp_h618_android_defconfig#L321-L326) включает `CONFIG_MFD_AXP2101_I2C` и `CONFIG_REGULATOR_AXP2101`. [Драйвер I²C](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/longan/kernel/linux-5.4/drivers/mfd/axp2101-i2c.c#L70) сопоставляет `x-powers,axp1530` с `AXP1530_ID`. Для этого идентификатора есть [ветка инициализации](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/longan/kernel/linux-5.4/drivers/mfd/axp2101.c#L2900-L2905) и [таблица регуляторов](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/longan/kernel/linux-5.4/drivers/regulator/axp2101-regulator.c#L670-L680). В описаниях p1, p2, p7 и [p7l](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/longan/device/config/chips/h618/configs/p7l/linux-5.4/board.dts#L620-L623) встречается одно и то же имя. Оно не определяет ревизию.
+
+| Файл TX68 | Строка совместимости | Адрес | Ссылка `cpu-supply` |
+| --- | --- | --- | --- |
+| `sunxi.fex` | `x-powers,axp1530` | `0x36` | `/cpus/cpu@0` → `axp1530-dcdc2` |
+| `p1.dtbo` | `x-powers,axp806` | `0x36` | `/fragment@2/__overlay__` → `axp806-dcdca` |
+
+В отчёте `power_nodes` хранит путь к контроллеру и первичное сопоставление маркировки. `marking` означает совпадение имени с надписью, `possible_bsp_name` — имя AXP1530, `other` — другое обозначение. В `cpu_supplies` ссылка разрешается только внутри своего дерева. Для наложения требуется локальная запись `__local_fixups__`, иначе значение остаётся `null`. Файлы не объединяются. Выбор наложения загрузчиком, связь выходов с потребителями и напряжения на самой DZ-432 по этим сведениям не установлены.
 
 ### Передний индикатор
 
@@ -80,7 +93,7 @@ python3 tools/review_dz432.py --dtb "$PACK/sunxi.fex" --dtbo "$PACK/p1.dtbo" \
 python3 tests/review_dz432_test.py
 ```
 
-Для примера TX68 ожидается код 2. Отчёт отмечает известное чужое дерево, отключённый контроллер памяти, различие микросхем питания и слишком маленькую таблицу диска. Код 0 означает только отсутствие обнаруженных расхождений во входных данных. Поля `usb_ready` и `device_tested` остаются ложными.
+Для примера TX68 ожидается код 2. Отчёт отмечает известное чужое дерево, отключённый контроллер памяти, смену обозначения контроллера питания, расхождение AXP806 с маркировкой на фото и слишком маленькую таблицу диска. Код 0 означает только отсутствие обнаруженных расхождений во входных данных. Поля `usb_ready` и `device_tested` остаются ложными.
 
 Вместо `--dtb` можно передать `--vendor-boot vendor_boot.img` для [заголовков Android v3/v4](https://source.android.com/docs/core/architecture/partitions/vendor-boot-partitions). Поддерживаются [FDT v17](https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html), несколько последовательных деревьев и [таблицы Android v0](https://source.android.com/docs/core/architecture/dto/partitions) без сжатия. Выбор и применение наложений не имитируются. Для [первичной GPT](https://uefi.org/specs/UEFI/2.10/05_GUID_Partition_Table_Format.html) нужен файл с началом диска от LBA 0, секторами 512 байт и полной таблицей записей. Чтение файла ограничено 4 МиБ. Физические диски, пакеты OTA и установщики сюда не передают.
 

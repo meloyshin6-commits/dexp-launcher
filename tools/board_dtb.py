@@ -4,6 +4,7 @@ No overlay selection, hardware access, executable code or writes. Keep each
 tree separate. A shared model string is common across unrelated H618 boards.
 """
 from hashlib import sha256
+import re
 from struct import unpack_from
 
 FDT = b"\xd0\x0d\xfe\xed"
@@ -97,6 +98,32 @@ def nodes(blob):
     raise ValueError("Missing DT end")
 
 
+def power_details(tree, hardware, handles, overlay):
+    """Keep the photographed marking, the BSP name and actual wiring separate."""
+    chips, supplies = {}, {}
+    for path, props in hardware.items():
+        # Child devices such as axp1530-pek aren't separate PMICs.
+        names = [s for s in strings(props.get("compatible"))
+                 if re.fullmatch(r"x-powers,axp[0-9]+[a-z]?", s)]
+        if names:
+            evidence = {"x-powers,axp313a": "marking",
+                        "x-powers,axp1530": "possible_bsp_name"}.get(names[0], "other")
+            chips[path] = {"compatible": names, "axp313a_evidence": evidence,
+                           "status": strings(props.get("status")) or ["unspecified"],
+                           "reg": word(props["reg"]) if len(props.get("reg", b"")) == 4 else None}
+        if "cpu-supply" in props:
+            # A DTBO may reference an external provider. A matching integer
+            # alone does not prove that the handle belongs to this overlay.
+            offsets = tree.get("/__local_fixups__" + path, {}).get("cpu-supply")
+            name = None
+            if not overlay or offsets == bytes(4):
+                provider = handles.get(cell(props, "cpu-supply"), {})
+                name = strings(provider.get("regulator-name")) or None
+            supplies[path] = name
+    return {"pmic": sorted({s for info in chips.values() for s in info["compatible"]}),
+            "power_nodes": chips, "cpu_supplies": supplies}
+
+
 def describe(blob):
     tree = nodes(blob)
     root = tree["/"]
@@ -132,8 +159,7 @@ def describe(blob):
             return None
         return {"pin": f"P{chr(65 + bank)}{pin}", "flags": flags, "active_low": bool(flags & 1)}
 
-    out["pmic"] = sorted({item for p in hardware.values() for item in strings(p.get("compatible"))
-                          if item.startswith("x-powers,axp")})
+    out.update(power_details(tree, hardware, handles, overlay))
     if overlay:
         return out
     out["signals"], out["controllers"] = {}, {}
