@@ -1,0 +1,41 @@
+{
+  "Apollo": {
+    "commit": "250eabfc529518b7f26432663ed0a867ab2f625d",
+    "files": {
+      "device/softwinner/apollo/BoardConfig.mk": "8197347ec21a2c690f9b5be639ea6db5803c4c769be574945235fcd68a2ce5bd",
+      "device/softwinner/apollo/apollo-p1/system/sys_partition.fex": "8c13eead811d1e79e1dfc401da11c61670ca7015a6008444dca67d5d1f77077b",
+      "device/softwinner/apollo/apollo-p2/system/sys_partition.fex": "8c13eead811d1e79e1dfc401da11c61670ca7015a6008444dca67d5d1f77077b",
+      "device/softwinner/apollo/apollo-p7/system/sys_partition.fex": "8c13eead811d1e79e1dfc401da11c61670ca7015a6008444dca67d5d1f77077b",
+      "device/softwinner/apollo/apollo-p7l/system/sys_partition.fex": "8c13eead811d1e79e1dfc401da11c61670ca7015a6008444dca67d5d1f77077b",
+      "longan/device/config/chips/h618/configs/p1/android/sys_partition.fex": "ad72b8d0b8eb3c8d5cea9186539f609bd5fc98cc4da19dc41701b216a69f919d",
+      "longan/device/config/chips/h618/configs/p2/android/sys_partition.fex": "ad72b8d0b8eb3c8d5cea9186539f609bd5fc98cc4da19dc41701b216a69f919d",
+      "longan/device/config/chips/h618/configs/p7/android/sys_partition.fex": "ad72b8d0b8eb3c8d5cea9186539f609bd5fc98cc4da19dc41701b216a69f919d",
+      "longan/device/config/chips/h618/configs/p7l/android/sys_partition.fex": "ad72b8d0b8eb3c8d5cea9186539f609bd5fc98cc4da19dc41701b216a69f919d"
+    },
+    "repo": "BPI-SINOVOIP/BPI-H618-Android12"
+  },
+  "Radxa": {
+    "commit": "d0b8883ce132d1d80b81ba1677a62ddf1f1d2cd9",
+    "files": {
+      "src/SDIO/driver_fw/fw/aic8800/aic_userconfig.txt": "d90dd36fb8a9768fa71b1cf918da8a6c50024468f34c45d006319648999437f3",
+      "src/SDIO/driver_fw/fw/aic8800/fmacfw.bin": "df2e3df3a1aca6f8b891d841a95d144bc4fdb1348e3ba8e5a411c2551716f33c",
+      "src/SDIO/driver_fw/fw/aic8800/fw_adid.bin": "1a54cd5f56552b1df20ae20377194ea1e0b1c6e65df8873c3d6a5ab0f4760828",
+      "src/SDIO/driver_fw/fw/aic8800/fw_adid_u03.bin": "6c7cc9d899d2a4e5b91b0f009aa6679498131adc27d220b96ec162536370a190",
+      "src/SDIO/driver_fw/fw/aic8800/fw_patch.bin": "d9e164c90fd76f767bb7f5d5041a1e0f7b69096d7a408ff605920f909207ee14",
+      "src/SDIO/driver_fw/fw/aic8800/fw_patch_table.bin": "38d572126d767d2fe34b011076675195ddcb108c67dbaca0c14dbc9dc9617964",
+      "src/SDIO/driver_fw/fw/aic8800/fw_patch_table_u03.bin": "0b1f6c1f1c845e3b0665a1bd1a5cd433d55bd24b79a86bbb6b06c8446453e1a1",
+      "src/SDIO/driver_fw/fw/aic8800/fw_patch_u03.bin": "5f024e0b80802a30797d5afb3d06e3a8d02efe74d7ed0f7d4ee807093a579067"
+    },
+    "repo": "radxa-pkg/aic8800"
+  },
+  "TX68": {
+    "commit": "9a3fdd65f3b438bf20839271b6d9644b106c9d89",
+    "files": {
+      "tx68/android-pack/pack_out/p1.dtbo": "05f3ce2060296532fad8fd714769f0024532267e7aefc2f2bbfcf8a40083a1ef",
+      "tx68/android-pack/pack_out/sunxi.fex": "95c7948ebb30645847cdd14562cea0e8065330b87cb064d51b44e185490c813e",
+      "tx68/android-pack/pack_out/sunxi_gpt.fex": "02ce431821093f6f2b1cc0ad0847f69e8c3422730b5d66edb6c79ceb5ad64831",
+      "tx68/android-pack/pack_out/sys_partition.fex": "b8c79ad45d47345b95df2211b7e62e3b98e4bff3ebd311c3dedbd16bd2127de2"
+    },
+    "repo": "minhdangoz/build"
+  }
+}

@@ -96,9 +96,12 @@ def inspect_source(root, base):
         product=(root/base).read_text()
         for key,expected in (("PRODUCT_MODEL","DZ-432"),("TARGET_BOARD_IC","h618")):
             values=re.findall(r"^[ \t]*"+key+r"[ \t]*:?=[ \t]*([^#\n]*)",product,re.M)
-            if len(values)==1:
-                value=values[0].strip()
-                if re.fullmatch(r"[A-Za-z0-9._ +()-]+",value) and value.lower()!=expected.lower():
+            literals={value.strip() for value in values}
+            if len(literals)==1:
+                value=literals.pop()
+                if not value:
+                    errors.append("Empty "+key+" in "+base)
+                elif re.fullmatch(r"[A-Za-z0-9._ +()-]+",value) and value.lower()!=expected.lower():
                     errors.append("Incompatible "+key+" in "+base+": "+value)
     if not (root/UI/"Android.bp").is_file():
         errors.append("Missing Android 12 SystemUI platform sources")

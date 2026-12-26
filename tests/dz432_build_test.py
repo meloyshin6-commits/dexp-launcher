@@ -57,6 +57,11 @@ class BoardTests(unittest.TestCase):
                     board.prepare(self.root,self.base)
                 self.assertFalse((self.root/board.MODULE).exists())
                 self.assertEqual((self.root/board.UI/"Android.bp").read_text(),"fixture\n")
+            # apollo_p7 declares a blank model. A matching chipset doesn't identify the board.
+            self.write(self.base,"TARGET_BOARD_IC := h618\nPRODUCT_MODEL :=   # unset\n")
+            with self.assertRaisesRegex(ValueError,"Empty PRODUCT_MODEL"):
+                board.prepare(self.root,self.base)
+            self.assertFalse((self.root/board.MODULE).exists())
             self.write(self.base,"PRODUCT_MODEL := $(VENDOR_MODEL)\nTARGET_BOARD_IC := h618\n")
             self.assertFalse(board.inspect_source(self.root,self.base))
 
