@@ -290,21 +290,146 @@ def wifi():
  orb('Receiver',0,base,.04,.5,enamel)
  orb('Halo',0,base,.04,.606,aqua)
 
+# Optical studies for the account and app illustrations only. Same cameras and alpha canvas.
+def soft_light():
+ for o in list(S.objects):
+  if o.type=='LIGHT':b.data.objects.remove(o,do_unlink=True)
+ worldbg.inputs[0].default_value=(.18,.235,.51,1)
+ worldbg.inputs[1].default_value=.24
+ S.cycles.max_bounces=10;S.cycles.transmission_bounces=7
+ S.cycles.adaptive_threshold=.022
+ S.cycles.sample_clamp_indirect=2.0;S.cycles.sample_clamp_direct=8.0
+ S.cycles.caustics_refractive=False;S.cycles.caustics_reflective=False
+ light('Silk above',(-5.3,5.6,6.3),700,'fffbf6',4.1,3.7)
+ light('Window line',(-5.6,2.1,2.3),255,'c5f4ff',.34,6.2)
+ light('Cold rim',(4.4,4.5,-.6),690,'bfd7ff',1.2,5.5)
+ light('Strip along the top',(0,5.7,-2),890,'90d8ff',6.5,.62)
+ light('Lavender bounce',(1,-4.67,-1.8),645,'ae91ff',5,.8)
+ light('Blush edge',(5,-2.7,-.9),380,'ffaea2',.68,3.4)
+ light('Narrow ribbon',(4.9,.4,3.7),168,'d2e9ff',.38,5)
+ light('Fill',(1,-3,6.8),107,'bdceff',5,2.6)
+
+ # Soft elliptical reflections. Only specular rays see these studio cards.
+ from mathutils import Quaternion
+ for n,co,w,h,angle,pw,col in [
+   ('Silk streak',(-5.55,1.9,4.55),5.5,2.0,16,4.0,'f9fbff'),
+   ('Cool arc',(-5.0,-5.4,1.85),6.0,.42,27,5.3,'bcdfff')]:
+  b.ops.mesh.primitive_plane_add(size=2,location=co)
+  o=b.context.object;o.name=n;o.scale=(w,h,1)
+  o.rotation_mode='QUATERNION'
+  o.rotation_quaternion=Vector(co).to_track_quat('Z','Y') @ Quaternion((0,0,1),rad(angle))
+  o.visible_camera=False;o.visible_diffuse=False;o.visible_shadow=False
+  o.visible_transmission=False;o.visible_volume_scatter=False
+  m=b.data.materials.new(n);m.use_nodes=True;o.data.materials.append(m)
+  m.cycles.emission_sampling='NONE'
+  nodes=m.node_tree.nodes;link=m.node_tree.links.new;nodes.clear()
+  tex=nodes.new('ShaderNodeTexCoord');tex.location=(-800,80)
+  length=nodes.new('ShaderNodeVectorMath');length.operation='LENGTH';length.location=(-620,80)
+  link(tex.outputs['Object'],length.inputs[0])
+  falloff=nodes.new('ShaderNodeValToRGB');falloff.location=(-440,80)
+  ramp=falloff.color_ramp;ramp.interpolation='EASE'
+  ramp.elements[0].position=.23;ramp.elements[0].color=(1,1,1,1)
+  ramp.elements[1].color=(0,0,0,1)
+  link(length.outputs['Value'],falloff.inputs[0])
+  tr=nodes.new('ShaderNodeBsdfTransparent');tr.location=(-120,-95)
+  em=nodes.new('ShaderNodeEmission');em.location=(-120,-250)
+  em.inputs[0].default_value=(*rgb(col),1);em.inputs[1].default_value=pw
+  mix=nodes.new('ShaderNodeMixShader');mix.location=(135,40)
+  link(falloff.outputs['Color'],mix.inputs[0]);link(tr.outputs[0],mix.inputs[1]);link(em.outputs[0],mix.inputs[2])
+  out=nodes.new('ShaderNodeOutputMaterial');out.location=(345,40);link(mix.outputs[0],out.inputs[0])
+
+def lens(n,x,y,z,r,rings,m,square=False,hollow=False):
+ # Smoothly varying curvature across the crown and the shoulders of each lens.
+ pts=[];faces=[];N=160
+ for u,w in rings:
+  for i in range(N):
+   a=2*pi*i/N
+   sc=(abs(cos(a))**4.65+abs(sin(a))**4.65)**(-1/4.65) if square else 1
+   pts.append((u*r*sc*cos(a),u*r*sc*sin(a),w*r))
+ for j in range(len(rings)-1):
+  for i in range(N):
+   k=j*N+i;t=j*N+(i+1)%N
+   faces.append((k,t,t+N,k+N))
+ if hollow:
+  start=len(pts)-N
+  for i in range(N):
+   k=(i+1)%N
+   faces.append((start+i,start+k,k,i))
+ else:
+  faces.extend([tuple(reversed(range(N))),tuple(range(len(pts)-N,len(pts)))])
+ obj=mesh(n,pts,faces,m,(x,y,z))
+ for face in obj.data.polygons:face.use_smooth=True
+ return obj
+
+def colour_film(name,colours):
+ # A coloured interlayer, just below the cover glass. Diagonal sweep with a curved horizon.
+ m=mat(name,'ffffff',.19,.37,.0,em=.265)
+ m.node_tree.nodes.get('Principled BSDF').inputs['Specular IOR Level'].default_value=.14
+ nt=m.node_tree; nodes=nt.nodes; wire=nt.links.new
+ ts=nodes.new('ShaderNodeTexCoord');ts.location=(-980,190)
+ space=nodes.new('ShaderNodeVectorMath');space.operation='SUBTRACT'
+ space.inputs[1].default_value=(.94,-.26,.48);space.location=(-760,190)
+ wire(ts.outputs['Generated'],space.inputs[0])
+ space2=nodes.new('ShaderNodeVectorMath');space2.operation='MULTIPLY';space2.location=(-550,190)
+ space2.inputs[1].default_value=(.67,.76,0);wire(space.outputs[0],space2.inputs[0])
+ length=nodes.new('ShaderNodeVectorMath');length.operation='LENGTH';length.location=(-355,190)
+ wire(space2.outputs[0],length.inputs[0])
+ ramp=nodes.new('ShaderNodeValToRGB');ramp.location=(-170,160)
+ c=ramp.color_ramp;c.interpolation='EASE';c.elements.remove(c.elements[1])
+ for j,(pos,col) in enumerate(colours):
+  e=c.elements.new(pos) if j else c.elements[0];e.position=pos;e.color=(*rgb(col),1)
+ wire(length.outputs['Value'],ramp.inputs[0])
+ p=nodes.get('Principled BSDF');p.location=(150,270)
+ nodes.get('Material Output').location=(530,270)
+ for key in ('Base Color','Emission Color'):wire(ramp.outputs[0],p.inputs[key])
+ return m
+
+def crystal(name,col):
+ m=mat(name,col,.0,.042,.12,1,ior=1.46)
+ # Send direct light through the transparent cover to the coloured film.
+ tree=m.node_tree;nodes=tree.nodes;link=tree.links.new
+ lp=nodes.new('ShaderNodeLightPath');lp.location=(110,530)
+ tr=nodes.new('ShaderNodeBsdfTransparent');tr.location=(130,-130)
+ mix=nodes.new('ShaderNodeMixShader');mix.location=(430,100)
+ out=nodes.get('Material Output');out.location=(650,100)
+ link(lp.outputs['Is Shadow Ray'],mix.inputs[0])
+ link(nodes.get('Principled BSDF').outputs[0],mix.inputs[1])
+ link(tr.outputs[0],mix.inputs[2]);link(mix.outputs[0],out.inputs[0])
+ return m
+
+def jewel(x,y,z,r,colors,edge_color,square=False):
+ def part(n,profile,m,hollow=False):
+  return lens(n,x,y,z,r,profile,m,square,hollow)
+ rim=mat('Anodized edge',edge_color,.81,.214,.2)
+ part('Satin edge',[(.08,-.353),(.85,-.353),(.92,-.34),(.962,-.316),(.987,-.278),(.996,-.226),(.996,-.09),(.98,-.067),(.87,-.05),(.05,-.05)],rim)
+ part('Polished lip',[(.1,-.233),(.95,-.233),(.99,-.225),(.999,-.204),(1,-.154),(.991,-.134),(.949,-.12),(.05,-.12)],chrome)
+ part('Inlay',[(.09,-.113),(.978,-.113),(.993,-.093),(.993,-.067),(.963,-.042),(.1,-.042)],rim)
+ part('Colour film',[(.01,-.062),(.90,-.062),(.959,-.052),(.968,-.032),(.952,-.014),(.91,-.008),(.83,-.006),(.05,-.006)],colour_film('Colour film',colors))
+ # A fine glint follows the rim just below the lens.
+ part('Reflective channel',[(.902,.001),(.91,.001),(.919,.002),(.926,.014),(.924,.022),(.918,.026),(.913,.027),(.908,.025),(.905,.014),(.902,.006)],chrome,True)
+ part('Luminous inlay',[(.884,.008),(.888,.008),(.897,.011),(.897,.015),(.892,.021),(.886,.017),(.884,.012)],mat('Edge tint','aadcff',.32,.18,.25,em=.66),True)
+ part('Optical cover',[(.03,-.004),(.934,-.004),(.968,-.014),(.98,-.029),(.993,-.028),(.998,-.017),(1,.019),(.992,.067),(.982,.091),(.963,.117),(.92,.138),(.867,.146),(.798,.155),(.7,.164),(.6,.171),(.48,.177),(.35,.182),(.212,.185),(.04,.187)],crystal('Optical cover','f0f7ff'))
+
 def account():
- orient(16,-24,-10)
- disk('Titanium coin',0,0,-.08,2.76,.46,silver,.157)
- annulus('Diamond edge',0,0,.128,2.54,2.738,.126,chrome,.054)
- disk('Enamel',0,0,.17,2.58,.184,indigo,.08)
- disk('Glass face',0,0,.27,2.55,.16,violet,.065)
- ring('Light',0,0,.346,2.47,.019,cyan)
- orb('User',0,.82,.59,.78,enamel).scale[2]=.64
- path=[(1.71*cos(a*pi/96),-1.37+1.102*sin(a*pi/96)) for a in range(97)]
- path+=[(1.71*cos(a*pi/96),-1.37+.337*sin(a*pi/96)) for a in range(96,192)][1:]
- extrude('Portrait',path,.536,.42,enamel,.195)
- disk('Badge',1.73,-1.56,.68,.784,.295,chrome,.098)
- disk('Badge enamel',1.73,-1.56,.822,.712,.201,blue,.075)
- for w,h in [(.77,.15),(.15,.77)]:
-  rr('Add',1.73,-1.56,.965,w,h,.101,.066,white,.04)
+ soft_light();orient(16,-24,-10)
+ jewel(0,0,0,2.73,[(.23,'a167ff'),(.385,'6633eb'),(.545,'231692'),(.68,'1334d4'),(.866,'0879f9'),(1,'4cdaff')],'4457cb')
+ pearl_white=mat('Opal','edf6ff',.20,.235,.52,em=.1)
+ orb('Portrait',0,.858,.844,.745,pearl_white).scale[2]=.55
+ # A continuously curved bust with a shallow convex base.
+ def bez(p,q,r,s,t):
+  a=1-t
+  return tuple(a*a*a*u+3*t*a*a*v+3*t*t*a*w+t**3*k for u,v,w,k in zip(p,q,r,s))
+ half=[]
+ for seg in [((0,-.109),(.712,-.109),(1.571,-.51),(1.571,-1.119)),
+             ((1.571,-1.119),(1.571,-1.585),(.75,-1.57),(0,-1.57))]:
+  half.extend(bez(*seg,i/40) for i in range(40))
+ pts=half+[(0,-1.57)]+[(-x,y) for x,y in reversed(half[1:])]
+ extrude('Shoulders',pts,.696,.406,pearl_white,.182)
+ x,y=1.767,-1.606
+ disk('Badge base',x,y,.898,.826,.205,chrome,.078)
+ jewel(x,y,1.056,.818,[(.2,'161ca2'),(.52,'0c4cd6'),(.72,'047efa'),(1,'43d5ff')],'118aff')
+ for w,h in [(.8,.163),(.163,.8)]:
+  rr('Plus',x,y,1.282,w,h,.14,.081,white,.06)
 
 def clock():
  orient(11,-22,-8)
@@ -502,28 +627,28 @@ def gear():
   ring('Turning',0,0,.66,r*.019,.002,chrome)
 
 def grid():
- orient(21,-26,-13)
- coral=mat('Rose gold','ff6963',.52,.23,.42)
- teal=mat('Mint','00cfad',.48,.21,.38)
+ soft_light();orient(21,-26,-13)
+ films=[
+  ([(.2,'8541ff'),(.39,'2521d0'),(.61,'053cde'),(.825,'008bf9'),(1,'01e3ff')],'3558d9'),
+  ([(.2,'e21b82'),(.45,'fa164a'),(.68,'f53230'),(.875,'ff6839'),(1,'ffbe51')],'ee4b59'),
+  ([(.2,'014d87'),(.44,'008aa2'),(.69,'00ae93'),(.87,'12dfb2'),(1,'70ffcf')],'0da6ad'),
+  ([(.2,'3f1eaf'),(.4,'5b19dc'),(.6,'9d32fc'),(.805,'c648f9'),(1,'ff92eb')],'8445d4')]
  for i,(x,y) in enumerate([(-1.367,1.367),(1.367,1.367),(-1.367,-1.367),(1.367,-1.367)]):
-  z=[0,.24,-.081,.108][i]
-  tint=[blue,coral,teal,pearl][i]
-  rr('Block',x,y,z,2.415,2.415,.552,.602,silver,.173)
-  rr('Trim',x,y,z+.207,2.423,2.423,.187,.599,chrome,.083)
-  rr('Porcelain',x,y,z+.278,2.383,2.383,.312,.575,tint,.134)
-  zz=z+.479
-  if i==0:extrude('Play',[(x-.344,y+.57),(x-.344,y-.57),(x+.619,y)],zz,.16,white,.069)
+  z=[0,.31,-.13,.108][i]
+  jewel(x,y,z,1.222,*films[i],square=True)
+  zz=z+.36
+  if i==0:extrude('Play',[(x-.344,y+.57),(x-.344,y-.57),(x+.619,y)],zz,.209,white,.092)
   if i==1:
-   ring('Radio',x,y,zz,.569,.064,white)
-   ring('Radio',x,y,zz,.32,.052,white)
-   disk('Pin',x,y,zz,.103,.119,white,.05)
+   ring('Radio',x,y,zz,.569,.068,white)
+   ring('Radio',x,y,zz,.306,.057,white)
+   disk('Pin',x,y,zz,.106,.142,white,.058)
   if i==2:
    for j,h in enumerate([.565,1.037,1.32,.941,.454]):
-    rr('Levels',x+(j-2)*.262,y,zz,.142,h,.137,.07,enamel,.052)
+    rr('Levels',x+(j-2)*.262,y,zz,.136,h,.149,.068,white,.06)
   if i==3:
    for k in range(4):
     a=pi*.5*k
-    disk('Petals',x+.346*cos(a),y+.346*sin(a),zz,.276,.14,white,.063)
+    disk('Petals',x+.37*cos(a),y+.37*sin(a),zz,.254,.168,white,.076)
 if args.design in ('gear','grid'):
  globals()[args.design]();save_render(args.design)
 
