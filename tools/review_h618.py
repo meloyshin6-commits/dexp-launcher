@@ -21,6 +21,8 @@ RAW = f"https://raw.githubusercontent.com/{UPSTREAM}/{REVISION}/"
 APOLLO = "device/softwinner/apollo/"
 KERNEL = "longan/kernel/linux-5.4/"
 AIC = KERNEL + "drivers/net/wireless/aic8800/"
+# The two device/driver pairs came from SDIO uevents on the same DZ-432.
+SDIO_DRIVERS = {"544A:0146": "aicbsp_sdio", "5449:0145": "aicwf_sdio"}
 
 
 def load_manifest():
@@ -95,9 +97,58 @@ def board_strings(text):
 
 def pin_settings(source):
     source = re.sub(r"(?s:/\*.*?\*/)|//[^\n]*", "", source)
-    return {key: bank + pin + " " + polarity for key, bank, pin, polarity in re.findall(
-        r"^\s*(bt_hostwake|cd-gpios|wlan_regon|bt_rst_n)\s*=\s*<&pio\s+"
+    pins = {key: bank + pin + " " + polarity for key, bank, pin, polarity in re.findall(
+        r"^\s*(bt_hostwake|bt_wake|cd-gpios|wlan_regon|wlan_hostwake|bt_rst_n)\s*=\s*<&pio\s+"
         r"(P[A-Z])\s+(\d+)\s+\(?GPIO_ACTIVE_(HIGH|LOW)\b", source, re.M)}
+    for key, number in re.findall(r"^\s*(uart_index|wlan_busnum)\s*=\s*<(0x[\da-fA-F]+|\d+)>;", source, re.M):
+        pins[key] = int(number, 16 if number.startswith("0x") else 10)
+    return pins
+
+
+def sdio_binding(source, header, device, macro):
+    """Trace a named SDIO driver to its ID table in the pinned vendor sources."""
+    source, header = (re.sub(r"(?s:/\*.*?\*/)|//[^\n]*", "", text)
+                      for text in (source, header))
+    name = re.search(r'^\s*#define\s+' + re.escape(macro) + r'\s+"(\w+)"', header, re.M)
+    ids = set()
+    for body in re.findall(r"struct\s+sdio_driver\s+\w+\s*=\s*\{(.*?)\};", source, re.S):
+        if not re.search(r"\.name\s*=\s*" + re.escape(macro) + r"\s*,", body):
+            continue
+        field = re.search(r"\.id_table\s*=\s*(\w+)", body)
+        if not field:
+            continue
+        table = re.search(r"struct\s+sdio_device_id\s+" + re.escape(field[1]) +
+                          r"\[\]\s*=\s*\{(.*?)\};", source, re.S)
+        if table:
+            for vendor, product in re.findall(
+                    r"SDIO_DEVICE\(\s*0x([\da-fA-F]{4}),\s*0x([\da-fA-F]{4})\s*\)", table[1]):
+                ids.add((vendor + ":" + product).upper())
+    driver = name[1] if name else None
+    return {"name": driver, "ids": sorted(ids),
+            "observed_pair": driver == SDIO_DRIVERS[device] and device in ids}
+
+
+def radio_bindings(files):
+    def read(path):
+        return files[path].decode("utf-8")
+
+    bindings = {}
+    for identity, path, macro in (
+        ("544A:0146", "aic8800_bsp/aicsdio", "AICBSP_SDIO_NAME"),
+        ("5449:0145", "aic8800_fdrv/aicwf_sdio", "AICWF_SDIO_NAME"),
+    ):
+        bindings[identity] = sdio_binding(read(AIC + path + ".c"), read(AIC + path + ".h"),
+                                          identity, macro)
+    # libhwinfo contains defaults, which a particular Android product may override.
+    hw = read("hardware/aw/wireless/hwinfo/libhwinfo.c")
+    hw = re.sub(r"(?s:/\*.*?\*/)|//[^\n]*|\s+", "", hw)
+    bt = read("hardware/aw/wireless/bluetooth/libbt/vendor/aic/Android.mk")
+    return {"bindings": bindings,
+            "android_wifi_bt_entry": '{0x1,0x54490145,"aic8800","aic8800_fdrv",'
+                                     '"aic8800_fdrv","aic",1}' in hw,
+            "android_bt_library": '{"aic",{"libbt-aic.so"}}' in hw
+                                  and field(bt, "LOCAL_MODULE") == "libbt-aic",
+            "driver_binaries_verified": False}
 
 
 def product_models(registry, files):
@@ -149,7 +200,9 @@ def compare(files):
         "kernel_base": ".".join(field(version, v) for v in ("VERSION", "PATCHLEVEL", "SUBLEVEL")),
         "arm64_defconfig": {k: field(config, k) for k in (
             "CONFIG_USB_RTL8152", "CONFIG_AIC8800_WLAN_SUPPORT",
-            "CONFIG_AIC8800_BTLPM_SUPPORT", "CONFIG_SUNXI_GPU_TYPE")},
+            "CONFIG_AIC8800_BTLPM_SUPPORT", "CONFIG_SUNXI_GPU_TYPE",
+            "CONFIG_MODVERSIONS", "CONFIG_SERIAL_8250", "CONFIG_BT")},
+        "radio_source": radio_bindings(files),
         "sdio_entries": {
             "544A:0146": "0x544a, 0x0146, PRODUCT_ID_AIC8800D" in read(AIC + "aic8800_bsp/aicsdio.c"),
             "5449:0145": "SDIO_DEVICE(0x5449, 0x0145)" in read(AIC + "aic8800_fdrv/aicwf_sdio.c"),

@@ -1,11 +1,15 @@
 """Small vendor configuration excerpts. No Android calls or image construction."""
 import sys
+from hashlib import sha256
+from struct import pack_into
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from zipfile import ZipFile, ZipInfo
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import review_vendor as vendor
+import stock_dz432 as stock
 
 MEDIA = b"""<MediaCodecs>
 <!-- <!DOCTYPE MediaCodecs [ ]> -->
@@ -30,6 +34,27 @@ vendor_dlkm /vendor_dlkm ext4 ro wait,logical,slotselect,first_stage_mount
 /devices/platform/**/usb* auto auto defaults voldmanaged=usb:auto
 # bad /other ext4 ro wait,logical
 """
+
+
+def example_elf(metadata=None, wide=True):
+    """An ELF header and, for .ko tests, only string and module info sections."""
+    head, size, arch = (64, 64, 183) if wide else (52, 40, 40)
+    buf = bytearray(head + 3 * size)
+    buf[:7] = b"\x7fELF" + bytes([2 if wide else 1, 1, 1])
+    pack_into("<HHI", buf, 16, 3 if metadata is None else 1, arch, 1)
+    pack_into("<H", buf, 52 if wide else 40, head)
+    if metadata is None:
+        return bytes(buf)
+    pack_into("<Q" if wide else "<I", buf, 40 if wide else 32, head)
+    pack_into("<HHH", buf, 58 if wide else 46, size, 3, 1)
+    names = b"\0.shstrtab\0.modinfo\0"
+    for i, (name, kind, section) in enumerate([(1, 3, names), (11, 1, metadata)], 1):
+        start = head + i * size
+        pack_into("<II", buf, start, name, kind)
+        pack_into("<QQ" if wide else "<II", buf, start + (24 if wide else 16), len(buf), len(section))
+        buf.extend(section)
+    return bytes(buf)
+
 
 class TestVendor(unittest.TestCase):
     def setUp(self):
@@ -169,6 +194,99 @@ class TestVendor(unittest.TestCase):
         self.assertEqual(len(r["binary_paths"]), 4)
         self.assertNotIn("private", str(r))
         self.assertNotIn("not loaded", str(r))
+
+    def test_separate_build_and_vendor_identifiers_never_certify_a_board(self):
+        system = "\n".join(k+"="+v for k,v in stock.SYSTEM_PROPS.items())
+        system += "\nro.build.fingerprint=app-label\nro.serialno=PRIVATE\n"
+        vendor_prop = "ro.vendor.build.fingerprint=vendor-label\n"
+        with patch.object(stock, "BUILD_FP", sha256(b"app-label").hexdigest()), \
+                patch.object(stock, "VENDOR_FP", sha256(b"vendor-label").hexdigest()):
+            files = {"SYSTEM/build.prop":system, "VENDOR/build.prop":vendor_prop}
+            result = self.run_zip(files)
+            self.assertEqual(result["stock_label_pair"], "labels_match")
+            self.assertNotIn("PRIVATE", str(result))
+            self.assertNotIn("vendor-label", str(result))
+            self.assertFalse(result["factory_origin_verified"] or result["device_tested"])
+            self.assertEqual(self.run_zip({"build.prop":system+vendor_prop})["stock_label_pair"], "incomplete")
+            files["VENDOR/build.prop"] = vendor_prop.replace("vendor-label","app-label")
+            self.assertEqual(self.run_zip(files)["stock_label_pair"], "different_or_conflicting")
+            files["SYSTEM/vendor/build.prop"] = vendor_prop
+            self.assertEqual(self.run_zip(files)["stock_label_pair"], "ambiguous_roots")
+
+    def test_fingerprint_derivation_requires_all_fields_from_one_file(self):
+        data = "\n".join(k+"="+str(i) for i,k in enumerate(stock.FP_PARTS)).encode()
+        with patch.object(stock, "BUILD_FP", sha256(b"0/1/2:3/4/5:6/7").hexdigest()):
+            def compare(buf):
+                return stock.compare_props("system/build.prop", buf)["comparisons"]["build_fingerprint"]
+            self.assertEqual(compare(data), "match")
+            self.assertEqual(compare(data+b"\nro.build.fingerprint=other"), "different")
+            self.assertEqual(compare(data+b"\nro.product.brand=other"), "unavailable")
+            self.assertEqual(compare(b"ro.system.build.fingerprint=0/1/2:3/4/5:6/7"), "unavailable")
+
+    def test_properties_are_scoped_and_conflicts_are_visible(self):
+        report = self.run_zip({"VENDOR/build.prop":"ro.build.fingerprint=x",
+                              "SYSTEM/build.prop":"ro.build.display.id=a\nro.build.display.id=b\n",
+                              "data/build.prop":"private"})
+        self.assertEqual(report["stock_label_pair"], "different_or_conflicting")
+        self.assertEqual(len(report["stock_properties"]), 2)
+        self.assertEqual(report["stock_properties"]["VENDOR/build.prop"]["comparisons"],
+                         {"vendor_fingerprint":"unavailable"})
+
+    def test_module_metadata_specific_sdio_pair_and_dependencies(self):
+        path = "VENDOR_DLKM/lib/modules/aic8800_fdrv.ko"
+        meta = (b"vermagic=5.4.125+ SMP modversions aarch64\0name=aic8800_fdrv\0"
+                b"depends=aic8800_bsp,cfg80211\0alias=sdio:c*v5449d0145*\0")
+        row = self.run_zip({path:example_elf(meta)})["driver_metadata"][path]
+        self.assertEqual((row["architecture"], row["release_comparison"]), ("aarch64", "match"))
+        self.assertEqual(row["observed_id"], "listed")
+        self.assertTrue(row["modversions"])
+        self.assertEqual(row["internal_name"], "match")
+        self.assertEqual(row["depends"], ["aic8800_bsp","cfg80211"])
+        self.assertFalse(row["compatibility_verified"])
+        row = stock.driver_info("aic8800_bsp.ko", example_elf(meta))
+        self.assertEqual((row["observed_id"], row["internal_name"]), ("not_explicit", "different"))
+
+    def test_broad_alias_and_other_kernel_are_not_exact_matches(self):
+        path = self.root / "aic8800_bsp.ko"
+        path.write_bytes(example_elf(b"vermagic=4.9.191 SMP\0alias=sdio:c07v*d*\0", False))
+        row = vendor.inspect(path)["driver_metadata"][path.name]
+        self.assertEqual((row["architecture"],row["kernel_release"]), ("arm","4.9.191"))
+        self.assertEqual((row["release_comparison"],row["observed_id"]), ("different","not_explicit"))
+        self.assertFalse(row["compatibility_verified"])
+
+    def test_invalid_elf_and_decoy_strings_are_not_evidence(self):
+        module = example_elf(b"vermagic=5.4.125+\0")
+        for data in (module[:-1], module.replace(b".modinfo", b".unknown"), b"vermagic=5.4.125+\0",
+                     example_elf(b"vermagic=5.4.125+\0vermagic=4.9\0"),
+                     example_elf(None), module[:40] + b"\xff"*8 + module[48:]):
+            result = stock.driver_info("r8152.ko", data)
+            self.assertEqual(result["status"], "unreadable_or_unsupported")
+            self.assertNotIn("kernel_release", result)
+
+    def test_library_header_compared_only_with_its_directory(self):
+        paths = ("VENDOR/lib/libbt-aic.so","VENDOR/lib64/egl/libGLES_mali.so")
+        data = example_elf(None, False)
+        report = self.run_zip(dict.fromkeys(paths,data))["driver_metadata"]
+        self.assertEqual([report[p]["directory_class"] for p in paths], ["match", "different"])
+        self.assertFalse(any(report[p]["compatibility_verified"] for p in paths))
+
+    def test_builtin_network_driver_is_not_a_request_for_a_loadable_file(self):
+        root = "VENDOR_DLKM/lib/modules/"
+        result = self.run_zip({root+"modules.builtin":b"kernel/drivers/net/usb/r8152.ko\n",
+                               root+"modules.load":b"aic8800_fdrv.ko\n"})
+        self.assertEqual(result["builtin_lists"], {root+"modules.builtin":["r8152.ko"]})
+        self.assertEqual(result["module_lists"], {root+"modules.load":["aic8800_fdrv.ko"]})
+        self.assertEqual(result["binary_paths"], [])
+
+    def test_module_limits_are_explicit_in_both_readers(self):
+        files = {"aic8800_bsp.ko":b"x"*8, "aic8800_fdrv.ko.xz":b"compressed"}
+        for name,data in files.items():
+            (self.root / name).write_bytes(data)
+        with patch.object(vendor, "DRIVER_BUDGET", 4):
+            a = self.run_zip(files)
+            self.assertEqual(a, vendor.inspect(self.root))
+            self.assertEqual([m["status"] for m in a["driver_metadata"].values()],
+                             ["size_limit","compressed_not_inspected"])
 
     def test_firmware_stays_under_one_root(self):
         r = self.run_zip({"vendor/etc/firmware/fmacfw.bin":b"um",

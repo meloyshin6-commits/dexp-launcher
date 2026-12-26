@@ -33,6 +33,35 @@ class ComparisonTest(unittest.TestCase):
             self.assertTrue(review.board_strings(src))
             self.assertEqual(review.pin_settings(src), {"bt_hostwake": "PG16 " + level})
 
+    def test_radio_pins_and_uart_are_independent(self):
+        source = """uart_index = <0x1>;
+        wlan_busnum = <2>;
+        bt_wake = <&pio PG 17 GPIO_ACTIVE_HIGH>;
+        wlan_hostwake = <&pio PG 15 GPIO_ACTIVE_HIGH>;
+        // uart_index = <3>;
+        /* bt_hostwake = <&pio PG 16 GPIO_ACTIVE_HIGH>; */"""
+        self.assertEqual(review.pin_settings(source), {
+            "bt_wake": "PG17 HIGH", "wlan_hostwake": "PG15 HIGH", "uart_index": 1, "wlan_busnum": 2})
+
+    def test_id_must_belong_to_the_named_driver(self):
+        header = '#define AICWF_SDIO_NAME "aicwf_sdio"'
+        code = """
+        static const struct sdio_device_id other[] = {{SDIO_DEVICE(0x5449, 0x0145)}};
+        static const struct sdio_device_id live[] = {
+            // {SDIO_DEVICE(0x5449, 0x0145)},
+            {SDIO_DEVICE(0xc8a1, 0xc08d)}
+        };
+        static struct sdio_driver wifi = {
+            .name = AICWF_SDIO_NAME,
+            .id_table = live,
+        };
+        """
+        def observed(src, hdr=header):
+            return review.sdio_binding(src, hdr, "5449:0145", "AICWF_SDIO_NAME")["observed_pair"]
+        self.assertFalse(observed(code))
+        self.assertFalse(observed(code.replace("//", ""), header.replace("aicwf", "other")))
+        self.assertTrue(observed(code.replace("//", "")))
+
     def test_ignore_radio_test_mode(self):
         source = ""
         for rev in ("u02", "u03"):

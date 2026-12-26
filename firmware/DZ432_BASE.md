@@ -1,8 +1,27 @@
 # Системная база для DEXP DZ-432
 
-**26 декабря 2026 · этап 2 открыт.** На самой плате рядом с USB1 указано **`JH-H618-DZ-432-B4-V1.0`**, ниже `20250825`. Для этой ревизии и заводской системы `DZ-432_TVM1_261013` подтверждённого комплекта Android 12 пока нет. [Сверка с TX68 и разметкой Apollo](#сверка-с-tx68-и-разметкой-apollo) выявила различия в питании и разметке.
+**26 декабря 2026 · этап 2 открыт.** На самой плате рядом с USB1 указано **`JH-H618-DZ-432-B4-V1.0`**, ниже `20250825`. Для платы с этой маркировкой и штатной системы `DZ-432_TVM1_261013` подтверждённого комплекта Android 12 пока нет. [Сверка с TX68 и разметкой Apollo](#сверка-с-tx68-и-разметкой-apollo) выявила различия в питании и разметке.
 
 Целевой экземпляр работает на `DZ-432_TVM1_261013` с ядром `5.4.125+`. На корпусе указан Shenzhen Hustar. [Профиль приставки](../DZ-432.md) содержит только аппаратные характеристики. Сопоставление выполнено по [исходникам SINOVOIP для Banana Pi](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/tree/250eabfc529518b7f26432663ed0a867ab2f625d), версия `250eabfc529518b7f26432663ed0a867ab2f625d`.
+
+## Признаки штатной сборки B4
+
+В проекте B4 — сокращение от полной маркировки `JH-H618-DZ-432-B4-V1.0`. Отдельной расшифровки кода `B4` от производителя нет. При подборе комплекта нужно сверять маркировку целиком, включая `V1.0`.
+
+Данные одной приставки взяты из сохранённой сводки VΛRDEN Diagnostics 1.1 от 23 декабря и сопоставлены с маркировкой платы от 26 декабря. Заводское происхождение стороннего комплекта пока не установлено.
+
+| Что можно сверить | Показание на DZ-432 | Как применяется |
+| --- | --- | --- |
+| Отображаемая версия | `DZ-432_TVM1_261013` | `ro.build.display.id` |
+| Номер сборки | `20261013.111725` | `ro.build.version.incremental` |
+| Система и дата исправлений по данным Android | `12`, `2022-02-05` | `ro.build.version.release` и `ro.build.version.security_patch` |
+| Build fingerprint | Номер внутри строки — `20261013.111725` | Сверяется полная строка `Build.FINGERPRINT` |
+| Vendor fingerprint | Номер внутри строки — `server10131117` | Сверяется полная строка `ro.vendor.build.fingerprint` |
+| Ядро | `5.4.125+ #1 Thu Apr 2 16:42:57 CST 2026` | С релизом в `vermagic` сравнивается только `5.4.125+` |
+
+В обеих строках встречается `google/raven/raven`. Такая метка не меняет идентификацию платы по фото. Переставлять строки местами или требовать их равенства нельзя. [Android 12](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/frameworks/base/core/java/android/os/Build.java#L1156-L1169) может составить `Build.FINGERPRINT` из восьми свойств. [Сверка](../tools/stock_dz432.py) повторяет это только при наличии всех восьми полей в одном файле. Значение `ro.system.build.fingerprint` отдельно не записано. В отчёт не копируются значения из проверяемых файлов.
+
+Значение `stock_label_pair=labels_match` означает совпадение меток этой версии. Оно не доказывает происхождение образов, их целостность или поддержку B4. Различие версий может означать другую сборку для той же модели. Для выбора основы нужно подтверждение от изготовителя, а также сверка компонентов с конкретной платой. При повторной проверке [DNS РФ](https://www.dns-shop.ru/product/driver/0e70674a5c34b23c/mediapleer-dexp-dz-432/) и [DNS Казахстан](https://www.dns-shop.kz/product/driver/0e70674a5c34b23c/mediapleer-dexp-dz-432/) доступны только инструкции и сертификат. Архивы из [обсуждения Tanix, сообщение 1176](https://4pda.to/forum/index.php?showtopic=1067484&st=1160) выложены в ответ на запрос для 6521QF с Android 14. Принадлежность к B4 не подтверждена.
 
 ## Как различаются платы
 
@@ -23,14 +42,36 @@
 
 | Что сверено | Что установлено |
 | --- | --- |
-| [Ядро](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/longan/kernel/linux-5.4/Makefile) и [конфигурация H618](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/longan/kernel/linux-5.4/arch/arm64/configs/sun50iw9p1smp_h618_android_defconfig) | Базовая версия 5.4.125 совпадает. В конфигурации есть Mali-G31 и модули AIC8800. На приставке `r8152` загружен как модуль, в этой конфигурации он встроен (`CONFIG_USB_RTL8152=y`). Фактические настройки сборки ядра DEXP неизвестны. |
+| [Ядро](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/longan/kernel/linux-5.4/Makefile) и [конфигурация H618](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/longan/kernel/linux-5.4/arch/arm64/configs/sun50iw9p1smp_h618_android_defconfig) | Базовая версия 5.4.125 совпадает. В конфигурации есть Mali-G31 и модули AIC8800. В этой конфигурации `CONFIG_USB_RTL8152=y`. [Диагностика B4](#сверка-драйверов-с-показаниями-b4) не позволяет установить, как подключён `r8152`. Фактические настройки сборки ядра DEXP неизвестны. |
 | [SDIO при запуске](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/longan/kernel/linux-5.4/drivers/net/wireless/aic8800/aic8800_bsp/aicsdio.c#L37) и [в рабочем режиме](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/longan/kernel/linux-5.4/drivers/net/wireless/aic8800/aic8800_fdrv/aicwf_sdio.c#L363) | Пара `544A:0146` и `5449:0145` соответствует ветке AIC8800D в этом драйвере. В Android [выбор драйвера](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/hardware/aw/wireless/hwinfo/libhwinfo.c#L164) для второго кода ведёт к `aic8800_fdrv`. Ревизию чипа эти два кода не определяют. |
 | USB и пульт | В наборе есть исходники контроллеров EHCI/OHCI, USB-сети и HDMI-CEC. Привязка портов, режимы питания и раскладка TVM Remote Keyboard `1D5A:C081` у DEXP остаются неизвестными. [Владелец другой DZ-432](https://4pda.to/forum/index.php?showtopic=1067484&st=1140) сообщил, что с прошивкой для TX68 подключился Wi-Fi, но перестали определяться USB-накопители. |
 | Видео, графика и звук | Проверены описания OMX и Codec2, исходники компонентов AVC, HEVC и VP9, аудио H618, HDMI-CEC и сведения о версиях Mali. Для AVC и HEVC в обоих XML указана точка производительности 1920×1080 при 50 кадрах/с. Она не задаёт предел. Воспроизведение 1080p60 на DZ-432 ещё не проверялось. Комплект библиотек GPU и видео DEXP отсутствует. |
 
+### Сверка драйверов с показаниями B4
+
+В диагностике идентификаторы SDIO и имена драйверов берутся вместе из `uevent`. Для каждой пары [проверка исходников](../tools/review_h618.py) связывает определение имени в заголовке, поле `.name`, ссылку `.id_table` и запись в самой таблице.
+
+| Что показала приставка | Где совпало в исходниках H618 | Граница проверки |
+| --- | --- | --- |
+| `544A:0146` и `aicbsp_sdio` | [Имя](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/longan/kernel/linux-5.4/drivers/net/wireless/aic8800/aic8800_bsp/aicsdio.h#L19) и [таблица BSP](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/longan/kernel/linux-5.4/drivers/net/wireless/aic8800/aic8800_bsp/aicsdio.c#L300-L316) | Идентификатор и имя при инициализации |
+| `5449:0145` и `aicwf_sdio` | [Имя](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/longan/kernel/linux-5.4/drivers/net/wireless/aic8800/aic8800_fdrv/aicwf_sdio.h#L18) и [рабочая таблица](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/longan/kernel/linux-5.4/drivers/net/wireless/aic8800/aic8800_fdrv/aicwf_sdio.c#L362-L378) | Идентификатор и имя в рабочем режиме, в том числе имя драйвера `wlan0` |
+| В списке есть `aic8800_btlpm`, отдельное поле Bluetooth пустое | В таблице [libhwinfo](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/hardware/aw/wireless/hwinfo/libhwinfo.c#L107-L164) для `5449:0145` выбраны `aic8800_fdrv` и производитель `aic` с поддержкой Bluetooth. Ему соответствует [libbt-aic.so](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/hardware/aw/wireless/bluetooth/libbt/vendor/aic/Android.mk#L74-L82) | Библиотека на B4 не получена. Нужна проверка самого Bluetooth и выхода из сна |
+
+У p1, p2, p7 и p7l в исходных описаниях указаны шина WLAN 1, UART 1, включение Wi-Fi на PG18 и пробуждение через PG15, оба сигнала активны высоким уровнем. Сброс Bluetooth на PG19 активен низким, `bt_wake` на PG17 — высоким. У `bt_hostwake` на PG16 [полярность различается](#как-различаются-платы). Сам [драйвер](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/longan/kernel/linux-5.4/drivers/net/wireless/aic8800/aic8800_btlpm/aic8800_btlpm.c#L786-L918) допускает переопределение уровней параметром `assert_level`. Подключение этих линий и настройки на B4 пока неизвестны.
+
+**Уточнение по Ethernet.** В `Probe.modules()` версии 1.1 данные из `/proc/modules` и имена из `/sys/module` объединяются без указания источника. [В ядре](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/longan/kernel/linux-5.4/Documentation/ABI/stable/sysfs-module#L5-L13) второй каталог может включать встроенные драйверы. У [r8152](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/longan/kernel/linux-5.4/drivers/net/usb/r8152.c#L5857) объявлена версия. Поэтому прежний вывод о подтверждённом отдельном `r8152.ko` у DEXP снят. Для этого нужны исходный список загруженных модулей и сведения о конфигурации ядра. Какой драйвер обслуживает проводной порт, по этому экрану установить нельзя.
+
+### Проверка файлов драйверов
+
+[Разбор файлов](../tools/stock_dz432.py) читает заголовок ELF и секцию `.modinfo` модулей без их запуска. Он различает архитектуру, релиз ядра из [vermagic](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/longan/kernel/linux-5.4/include/linux/vermagic.h), признак `modversions`, внутреннее имя при наличии, зависимости и [объявления SDIO](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/longan/kernel/linux-5.4/scripts/mod/file2alias.c#L815-L830). Общая маска без точной пары производителя и устройства не засчитывается как явное объявление. Отсутствие такой записи само по себе не исключает поддержку.
+
+В исходной конфигурации H618 включён `CONFIG_MODVERSIONS`. Для подтверждения совместимости [важны также версии символов ядра](https://source.android.com/docs/core/architecture/kernel/loadable-kernel-modules). Проверка имён и релиза их не заменяет. По ABI приложений архитектуру ядра не выбирали. Для библиотек проверяется только соответствие разрядности заголовка каталогу `lib` или `lib64`.
+
+Для контрольной проверки взяты два заведомо сторонних файла из [набора R818](https://github.com/DongshanPI/TinaSDK_R818-DshanPI-ROSx/tree/3fe411ad79df1bdfe8f233f015bf13ec7a5e6c9d/lichee/linux-4.9/drivers/net/wireless/aic8800). У `aic8800_bsp.ko` и `aic8800_btlpm.ko` обнаружен AArch64 и релиз `4.9.191`. У второго видна зависимость от первого. Результат сверили с `readelf`, а также при чтении раздельно, из каталога и из ZIP. Эти файлы не относятся к DZ-432 и в проект не добавлены.
+
 ### Радиомодуль AW869A
 
-На металлическом экране рядом со слотом карты памяти читается `AW869A WiFi6`. В [спецификации Allwinner от 14 октября 2024 года](https://fccid.io/m/b16603993f07640385676f2c4549dceaa073d19eb44d8bac682af82886b9b189.pdf#page=2) для AW869A указан AIC8800D40 с Wi-Fi по SDIO и Bluetooth по UART. В [документе 2021 года](https://fccid.io/m/a19b728c37e082800bde17532415d96f728db81db522f8095972ec6df62b0c3d.pdf#page=5) для того же обозначения приведён SDIO 2.0. Для экземпляра владельца подтверждены надпись на модуле, коды SDIO и загруженные драйверы. Внутренний вариант кристалла, ревизия U02/U03/U04 и возможности Bluetooth требуют проверки по заводским данным. Снимать экран модуля для этого не требуется.
+На металлическом экране рядом со слотом карты памяти читается `AW869A WiFi6`. В [спецификации Allwinner от 14 октября 2024 года](https://fccid.io/m/b16603993f07640385676f2c4549dceaa073d19eb44d8bac682af82886b9b189.pdf#page=2) для AW869A указан AIC8800D40 с Wi-Fi по SDIO и Bluetooth по UART. В [документе 2021 года](https://fccid.io/m/a19b728c37e082800bde17532415d96f728db81db522f8095972ec6df62b0c3d.pdf#page=5) для того же обозначения приведён SDIO 2.0. Для экземпляра владельца подтверждены надпись на модуле, пары кодов и имён драйверов SDIO. Внутренний вариант кристалла, ревизия U02/U03/U04 и возможности Bluetooth требуют проверки по заводским данным. Снимать экран модуля для этого не требуется.
 
 В исходниках H618 правила для [Wi-Fi](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/hardware/aw/wireless/wlan/firmware/aic/device-aic.mk#L17) и [Bluetooth](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/hardware/aw/wireless/bluetooth/firmware/aic/aic-bt.mk#L17) копируют файлы в `vendor/etc/firmware`. В Android target-files проверяются пути `VENDOR/etc/firmware/` и `SYSTEM/vendor/etc/firmware/`. Содержимое двух путей не объединяется.
 
@@ -172,4 +213,4 @@ python3 tools/review_h618.py --verify "$H618_SOURCE"
 python3 tools/review_h618.py --fetch "$NEW_REFERENCE_DIR"
 ```
 
-Проверка не запускает чужие программы и не подключает файлы к сборке. Семь автономных тестов запускаются командой `python3 tests/review_h618_test.py`. На момент сверки файлы получены через GitHub. Повторная загрузка проверена на сохранённых ответах, без второго обращения к серверу.
+Проверка не запускает чужие программы и не подключает файлы к сборке. Девять автономных тестов запускаются командой `python3 tests/review_h618_test.py`. На момент сверки файлы получены через GitHub. Повторная загрузка проверена на сохранённых ответах, без второго обращения к серверу.

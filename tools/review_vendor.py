@@ -10,8 +10,11 @@ import xml.etree.ElementTree as ET
 from zipfile import BadZipFile, ZipFile
 
 from review_dz432 import PHYSICAL_TARGET, RADIO_FILES, RADIO_LIMIT, radio_inventory
+from stock_dz432 import compare_props, driver_info, property_pair
 
 TEXT_LIMIT = 1 << 20
+DRIVER_LIMIT = 32 << 20
+DRIVER_BUDGET = 128 << 20
 MEDIA_NAME = r"media_codecs(?:_[A-Za-z0-9_.-]+)?\.xml"
 # Diagnostics 1.1, pages 6 and 7 on DZ-432_TVM1_261013. A name listed
 # with the HW flag does not tell us which decoder a player actually opens.
@@ -27,22 +30,25 @@ TVM_RIGHT_SCAN = 106
 # Android InputDevice.cpp formats the ids as lower-case hex. Retain the exact
 # case to avoid implying that a differently named file would be selected.
 REMOTE = r"(?:Vendor_1d5a_Product_c081(?:_Version_[a-f0-9]{4})?|TVM_Remote_Keyboard)\.kl"
-MODULE = (r"(?:aic8800_(?:bsp|fdrv|btlpm)|mali_kbase|r8152|ehci[-_]sunxi|"
+MODULE = (r"(?:aic8800_(?:bsp|fdrv|btlpm)|bluetooth|8250(?:_core|_base)?|mali_kbase|r8152|ehci[-_]sunxi|"
           r"ohci[-_]sunxi|sunxi[-_]hci|sunxi_usbc|gpio[-_]sunxi|fd650|cedar_ve)"
           r"\.ko(?:\.(?:gz|xz|zst))?")
-LIB = (r"(?:egl/libGLES_mali|hw/(?:gralloc|hwcomposer|audio\.primary|hdmi_cec|vulkan)\.apollo"
+LIB = (r"(?:libbt-aic|egl/libGLES_mali|hw/(?:gralloc|hwcomposer|audio\.primary|hdmi_cec|vulkan)\.apollo"
        r"|lib(?:Omx[Vv]dec|vdecoder|videoengine|MemAdapter|VE|cdc_base))\.so")
 PART = r"(?:(?:VENDOR|ODM|SYSTEM|SYSTEM/vendor|VENDOR/odm|vendor|odm|system|system/vendor|vendor/odm)/)?"
 KERNEL = (r"(?:(?:VENDOR_DLKM|ODM_DLKM|VENDOR_RAMDISK|vendor_dlkm|odm_dlkm|vendor_ramdisk|"
           r"VENDOR|SYSTEM/vendor|vendor|system/vendor|ODM|odm)/)?lib/modules/(?:[A-Za-z0-9_+.-]+/){0,4}")
 KINDS = {
+    "stock_properties": re.compile(r"(?:(?:SYSTEM|VENDOR|SYSTEM/vendor|system|vendor|system/vendor)/)?build\.prop"),
     "media": re.compile(PART + r"(?:etc/)?" + MEDIA_NAME),
     "fstab": re.compile(PART + r"(?:etc/)?fstab\.(?:sun50iw9p1|apollo|exdroid)"),
     "keylayouts": re.compile(PART + r"(?:usr/keylayout/|keylayout/)?" + REMOTE),
     "init_modules": re.compile(PART + r"(?:etc/init/(?:hw/)?)?init\.(?:sun50iw9p1|secondmodules)\.rc"),
     "module_lists": re.compile(r"(?:" + KERNEL + r")?modules\.load"),
+    "builtin_lists": re.compile(r"(?:" + KERNEL + r")?modules\.builtin"),
     "radio": re.compile(PART + r"(?:(?:etc/)?firmware/)?(?:" + "|".join(map(re.escape, sorted(RADIO_FILES))) + ")"),
-    "binary_paths": re.compile(r"(?:" + KERNEL + MODULE + "|" + PART + "lib(?:64)?/" + LIB + ")"),
+    "binary_paths": re.compile(r"(?:" + KERNEL + MODULE + "|" + PART + "lib(?:64)?/" + LIB +
+                               "|" + MODULE + r"|libbt-aic\.so|libGLES_mali\.so)"),
 }
 
 
@@ -143,9 +149,11 @@ def inventory(names, read):
     report = {"physical_target": PHYSICAL_TARGET, "usb_ready": False, "device_tested": False,
               "board_revision": "unverified", "remote_tested": False, "hashes": {},
               "media": {}, "fstab": {}, "keylayouts": {}, "radio": {},
-              "module_lists": {}, "init_modules": {}, "binary_paths": []}
+              "module_lists": {}, "builtin_lists": {}, "init_modules": {}, "binary_paths": [],
+              "stock_properties": {}, "factory_origin_verified": False, "driver_metadata": {}}
     radios = {}
     total = 0
+    remaining = DRIVER_BUDGET
     for path in sorted(names):
         if len(path) > 256 or any(p in ("", ".", "..") for p in path.split("/")):
             continue
@@ -154,13 +162,25 @@ def inventory(names, read):
             continue
         if kind == "binary_paths":
             report[kind].append(path)
+            metadata = report["driver_metadata"]
+            if not path.endswith((".ko", ".so")):
+                metadata[path] = {"status": "compressed_not_inspected"}
+                continue
+            data = read(path, min(remaining, DRIVER_LIMIT))
+            if data is None:
+                metadata[path] = {"status": "size_limit"}
+                continue
+            remaining -= len(data)
+            metadata[path] = driver_info(path, data)
             continue
         data = read(path, RADIO_LIMIT if kind == "radio" else TEXT_LIMIT)
         total += len(data)
         if total > 32 << 20 or len(report["hashes"]) >= 256:
             raise ValueError("Too much vendor metadata")
         report["hashes"][path] = sha256(data).hexdigest()
-        if kind == "radio":
+        if kind == "stock_properties":
+            report[kind][path] = compare_props(path, data)
+        elif kind == "radio":
             radios.setdefault(path.rpartition("/")[0] or ".", {})[Path(path).name] = data
         elif kind == "media":
             report[kind][path] = codec_info(data, path, names)
@@ -174,9 +194,12 @@ def inventory(names, read):
             report[kind][path] = [Path(fields[1]).name for fields in lines(data)
                 if len(fields) >= 2 and fields[0] == "insmod" and
                 re.fullmatch("/vendor/lib/modules/" + MODULE, fields[1])]
-        else:
+        elif kind in ("module_lists", "builtin_lists"):
+            # A built-in listing uses .ko names too, but does not require a
+            # corresponding separate .ko file in the vendor module directory.
             mods = [Path(fields[0]).name for fields in lines(data)]
             report[kind][path] = [name for name in mods if re.fullmatch(MODULE, name)]
+    report["stock_label_pair"] = property_pair(report["stock_properties"])
     for location, files in radios.items():
         warnings = []
         report["radio"][location] = dict(radio_inventory(files.get, warnings), warnings=warnings)
@@ -193,8 +216,10 @@ def from_zip(z):
 
     def read(path, limit):
         info = z.getinfo(path)
+        if KINDS["binary_paths"].fullmatch(path) and info.file_size > limit:
+            return None
         if not regular(info) or info.file_size > limit or (not info.file_size and
-                not KINDS["module_lists"].fullmatch(path)):
+                Path(path).name not in ("modules.load", "modules.builtin")):
             raise ValueError("Invalid vendor metadata: " + path)
         return z.read(info)
     return inventory({p for p in names if not KINDS["binary_paths"].fullmatch(p)
@@ -202,11 +227,15 @@ def from_zip(z):
 
 
 def read_selected(source, limit):
-    if source.is_symlink() or not source.is_file() or source.stat().st_size > limit:
+    if source.is_symlink() or not source.is_file():
+        raise ValueError("Invalid vendor metadata: " + source.name)
+    if source.stat().st_size > limit:
+        if source.name.endswith((".ko", ".so")):
+            return None
         raise ValueError("Invalid vendor metadata: " + source.name)
     with source.open("rb") as stream:
         data = stream.read(limit + 1)
-    if len(data) > limit or (not data and source.name != "modules.load"):
+    if len(data) > limit or (not data and source.name not in ("modules.load", "modules.builtin")):
         raise ValueError("Unexpected vendor metadata length")
     return data
 
