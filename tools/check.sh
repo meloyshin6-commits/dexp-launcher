@@ -18,6 +18,7 @@ python3 tests/menu_frames.py --test
 bash -n firmware/build.sh
 python3 tests/review_h618_test.py
 python3 tests/review_dz432_test.py
+python3 tests/simulate_dz432_test.py
 python3 tests/vendor_test.py
 python3 tests/ota_test.py
 python3 tests/dz432_build_test.py

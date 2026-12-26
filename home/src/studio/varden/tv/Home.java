@@ -288,6 +288,48 @@ public class Home extends Activity {
    else Toast.makeText(this,"Нет приложения или браузера для этой ссылки",1).show();
   }
  }
+ // Use only the installed stores. The web UI cannot pass an arbitrary URI or activity.
+ private static boolean storePackage(String id){
+  return "com.android.vending".equals(id)||"ru.vk.store.tv".equals(id)||"ru.vk.store".equals(id);
+ }
+ private void listing(String store,String id){
+  if(!foreground||!storePackage(store)||id==null)return;
+  boolean play="com.android.vending".equals(store);
+  switch(id){
+   case "ru.rt.video.app.tv":case "ru.kinopoisk.tv":case "ru.ivi.client":
+   case "tv.okko.androidtv":case "com.vk.tv":case "ru.rutube.app.tv":
+   case "com.yandex.browser.tv":break;
+   case "com.android.chrome":if(!play)return;break;
+   default:return;
+  }
+  if(apps.containsKey(id)){open(id);return;}
+  if(!apps.containsKey(store)){
+   Toast.makeText(this,"Магазин недоступен",Toast.LENGTH_SHORT).show();return;
+  }
+  if(!hasInternet()){
+   Toast.makeText(this,"Подключите интернет",Toast.LENGTH_SHORT).show();return;
+  }
+  // The Play list for these two services may use a different package from RuStore TV.
+  String search=id.equals("tv.okko.androidtv")?"Okko":id.equals("ru.rutube.app.tv")?"RUTUBE":null;
+  String target=play?(search==null?"https://play.google.com/store/apps/details?id="+id:
+                  "https://play.google.com/store/search?c=apps&q="+search):
+                 "rustore://apps.rustore.ru/app/"+id;
+  packagesWindow.invalidate();
+  try{
+   startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(target)).setPackage(store));
+  }catch(RuntimeException unavailable){
+   Toast.makeText(this,"Открываю магазин. Найдите приложение через поиск.",Toast.LENGTH_LONG).show();
+   open(store);
+  }
+ }
+ private boolean hasInternet(){
+  try{
+   android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);
+   if(cm==null)return false;
+   android.net.NetworkCapabilities net=cm.getNetworkCapabilities(cm.getActiveNetwork());
+   return net!=null&&net.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+  }catch(RuntimeException unavailable){return false;}
+ }
  void open(String id){
   try{
    if(id.equals("apps-panel"))systemPage(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS);
@@ -328,7 +370,10 @@ public class Home extends Activity {
    else if(id.equals("clock"))systemPage(Settings.ACTION_DATE_SETTINGS);
    else if(id.equals("screen"))systemPage(Settings.ACTION_DISPLAY_SETTINGS);
    else if(id.equals("sound"))systemPage(Settings.ACTION_SOUND_SETTINGS);
-   else if(apps.containsKey(id))startActivity(apps.get(id));
+   else if(apps.containsKey(id)){
+    if(storePackage(id))packagesWindow.invalidate();
+    startActivity(apps.get(id));
+   }
    else throw new ActivityNotFoundException();
   }catch(Exception e){Toast.makeText(this,"Недоступно на этой прошивке",Toast.LENGTH_LONG).show();}
  }
@@ -387,11 +432,9 @@ public class Home extends Activity {
   @JavascriptInterface public String feeds(){return feeds.snapshot();}
   @JavascriptInterface public void reload(){feeds.update(true);timer.removeCallbacks(rescan);timer.postDelayed(rescan,500);}
   @JavascriptInterface public String channelList(){return channels;}
-  @JavascriptInterface public boolean online(){
-   android.net.ConnectivityManager cm=(android.net.ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
-   if(cm==null)return false;
-   android.net.NetworkCapabilities net=cm.getNetworkCapabilities(cm.getActiveNetwork());
-   return net!=null&&net.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+  @JavascriptInterface public boolean online(){return hasInternet();}
+  @JavascriptInterface public void listing(String store,String id){
+   runOnUiThread(()->Home.this.listing(store,id));
   }
   @JavascriptInterface public void movie(String url,String pkg){runOnUiThread(()->Home.this.movie(url,pkg));}
   @JavascriptInterface public String list(){return catalog;}

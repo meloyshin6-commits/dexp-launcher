@@ -78,7 +78,8 @@ function networkChanged(){
  if(!active)return;let next=tv.online();if(next===connected)return;
  connected=next;sys=details();slide=0;if(!next&&view){zone='dock';view=0}syncFeeds();
  if(modal?.panel==='settings')settings(modal.pos,true);
- if(next)tv.reload();
+ syncShops();
+ if(next){tv.reload();if(suggestPicks())return}
  if(!prefs.hideNetwork&&!['learn','probe'].includes(modal?.panel))
   note(next?'Интернет подключён':'Нет интернета',next?'Обновляем подборки':'Приложения доступны на главной',next?1:2,true);
 }
@@ -98,7 +99,7 @@ function resumeUI(){
 }
 function refresh(){
  connected=tv.online();
- apps=JSON.parse(tv.list());apps.forEach(a=>a.service=brand(a));syncFeeds()
+ apps=JSON.parse(tv.list());apps.forEach(a=>a.service=brand(a));syncFeeds();syncShops();suggestPicks()
 }
 let lastFeedJSON,lastChannelJSON;
 function syncFeeds(resuming=false){
@@ -437,7 +438,7 @@ function closeMenu(){
 const panels={
  pair:['remote'],shortcuts:['remote'],learn:['remote'],probe:['remote'],
  settings:['wifi','remote','display','account','grid','display','clock','gear','gear'],
- av:['display','sound','display','sound'],sound:['sound'],stores:['account'],system:['gear'],updates:['gear'],
+ av:['display','sound','display','sound'],sound:['sound'],stores:['account'],picks:['grid'],shopChoice:['account'],storeUpdates:['account'],system:['gear'],updates:['gear'],
  time:['clock','globe','clock','globe'],home:['display','display','grid','grid','grid','display']
 };
 function previewScene(){
@@ -530,12 +531,96 @@ function options(a){
 function allApps(){
  menu('Приложения',apps.concat([{id:'settings',name:'Настройки Android',service:'grid'}]).map(a=>[a,()=>tv.launch(a.id)]),'OK — открыть    ·    Меню — поставить первым',0,true)
 }
-function stores(){
- function launchStore(play){
-  const app=apps.find(a=>play?a.id==='com.android.vending':a.id==='ru.vk.store'||/^rustore( tv)?$/i.test(a.name.trim()));
-  if(app)tv.launch(app.id);else note((play?'Google Play':'RuStore')+' не найден в списке приложений')
+// Match launchable packages, never labels from other apps. Store availability and
+// support for this particular TV are decided by the installed store itself.
+const playId='com.android.vending';
+const tvPicks=[
+ ['Wink','ru.rt.video.app.tv'],['Кинопоиск','ru.kinopoisk.tv'],
+ ['Иви','ru.ivi.client'],['Okko','tv.okko.androidtv'],
+ ['VK Видео','com.vk.tv'],['RUTUBE','ru.rutube.app.tv'],
+ ['Яндекс Браузер для ТВ','com.yandex.browser.tv'],['Google Chrome','com.android.chrome']
+];
+const launchable=id=>apps.some(a=>a.id===id);
+const rustoreId=()=>['ru.vk.store.tv','ru.vk.store'].find(launchable);
+function availableShops(id){
+ const shops=[],ru=rustoreId();
+ if(launchable(playId))shops.push(['Google Play',playId]);
+ if(ru&&id!=='com.android.chrome')shops.push(['RuStore',ru]);
+ return shops
+}
+function suggestPicks(){
+ if(!active||!connected||modal||prefs.picksSeen||prefs.hideNetwork||!availableShops().length)return false;
+ prefs.picksSeen=true;save();
+ if(tvPicks.every(([,id])=>launchable(id)))return false;
+ note('Приложения для ТВ','Настройки → Аккаунты и магазины',1);
+ return true
+}
+function stores(pos=0){
+ const ru=rustoreId(),count=tvPicks.filter(([,id])=>launchable(id)).length;
+ function launchStore(name,id){
+  if(id&&launchable(id))tv.launch(id);else note(name+' не найден в списке приложений')
  }
- menu('Аккаунты и магазины',[['Войти в Google',()=>tv.launch('google'),'store'],['Google Play',()=>launchStore(true),'store'],['RuStore',()=>launchStore(false),'store'],['Аккаунты Android',()=>tv.launch('accounts'),'gear']],'Для входа откроется системное окно Android.',0,false,()=>settings(3),'stores')
+ menu('Аккаунты и магазины',[
+  ['Войти в Google',()=>tv.launch('google'),'store'],
+  ['Google Play',()=>launchStore('Google Play',playId),'store',launchable(playId)?'':'Не найден'],
+  ['RuStore',()=>launchStore('RuStore',ru),'store',ru?'':'Не найден'],
+  ['Аккаунты Android',()=>tv.launch('accounts'),'gear'],
+  ['Приложения для ТВ',()=>picks(),'grid',count+' из '+tvPicks.length],
+  ['Автообновление приложений',()=>storeUpdates(),'sync']
+ ],'Для входа откроется системное окно Android.',pos,false,()=>settings(3),'stores')
+}
+function picks(pos=0){
+ if(!prefs.picksSeen){prefs.picksSeen=true;save()}
+ const items=tvPicks.map(([name,id],i)=>{
+  const ready=launchable(id),shop=availableShops(id).length;
+  const action=ready?'Открыть':!connected?'Нет сети':shop?'В магазин':'Нет магазина';
+  return [name,()=>{
+   if(launchable(id)){picks(i);tv.launch(id)}
+   else shopChoice(i)
+  },ready?'play':'store',action]
+ });
+ const hint=!connected?'Для установки подключите интернет.':!availableShops().length?
+  'Google Play и RuStore не найдены. Уже установленные приложения можно открыть.':
+  'Установку подтвердите в магазине. Доступность зависит от модели ТВ и региона.';
+ menu('Приложения для ТВ',items,hint,pos,false,()=>stores(4),'picks')
+}
+function shopChoice(i,pos=0){
+ const [name,id]=tvPicks[i];
+ if(launchable(id))return picks(i);
+ const shops=availableShops(id);
+ let items,hint;
+ if(!connected){
+  items=[['Подключить интернет',()=>{picks(i);tv.launch('wifi')},'wifi']];
+  hint='После подключения выберите приложение ещё раз.'
+ }else if(!shops.length){
+  items=[['Проверить приложения',()=>{picks(i);tv.launch('apps-panel')},'grid']];
+  hint=id==='com.android.chrome'?'Google Play не найден. Версия Chrome для этой приставки может быть недоступна.':
+    'Google Play и RuStore не найдены. Проверьте, включён ли магазин в настройках Android.'
+ }else{
+  items=shops.map(([title,store])=>[title,()=>{
+   picks(i);
+   if(tv.listing)tv.listing(store,id);else tv.launch(store)
+  },'store',store===playId&&['tv.okko.androidtv','ru.rutube.app.tv'].includes(id)?'Поиск':'Карточка']);
+  hint=id==='com.android.chrome'?'Проверьте доступность Chrome для этой приставки и поддержку пульта.':
+   'Выберите магазин. Установку нужно подтвердить в нём.'
+ }
+ menu(name,items,hint,Math.min(pos,items.length-1),false,()=>picks(i),'shopChoice',{pick:i})
+}
+function storeUpdates(pos=0){
+ const shops=availableShops();
+ const items=shops.map(([name,id],i)=>[name,()=>{storeUpdates(i);tv.launch(id)},'store']);
+ if(!items.length)items.push(['Проверить приложения',()=>tv.launch('apps-panel'),'grid']);
+ const tips=[];
+ if(launchable(playId))tips.push('Google Play → Настройки → Автообновление приложений.');
+ if(rustoreId())tips.push('RuStore для ТВ → Автообновление приложений → Вкл.');
+ menu('Автообновление',items,tips.join('\n')||'Google Play и RuStore не найдены. Проверьте, включён ли магазин.',Math.min(pos,items.length-1),false,()=>stores(5),'storeUpdates')
+}
+function syncShops(){
+ const m=modal;
+ if(m?.panel==='stores')stores(m.pos);
+ else if(m?.panel==='picks')picks(m.pos);
+ else if(m?.panel==='shopChoice')shopChoice(m.pick,m.pos);
+ else if(m?.panel==='storeUpdates')storeUpdates(m.pos)
 }
 function settings(pos=0,fromStatus=false){
  if(!fromStatus&&tv.requestSystem)tv.requestSystem();

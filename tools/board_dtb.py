@@ -193,8 +193,8 @@ def describe(blob):
     return out
 
 
-def trees(region):
-    """Read concatenated DTBs or an uncompressed Android DT table v0."""
+def tree_members(region):
+    """Return bounded FDT byte slices and table metadata. Parse each before use."""
     require(8 <= len(region) <= MAX_REGION, "Invalid DT region length")
     found = []
     if region[:4] == TABLE:
@@ -214,8 +214,7 @@ def trees(region):
                     "Overlapping DT table members")
             spans.append(span)
             require(sum(b - a for a, b in spans) <= MAX_REGION, "Excessive DT table contents")
-            tree = describe(region[start:span[1]])
-            found.append(dict(tree, table_id=ident, table_rev=rev))
+            found.append((region[start:span[1]], {"table_id": ident, "table_rev": rev}))
         return found
     pos = 0
     while pos < len(region):
@@ -225,12 +224,16 @@ def trees(region):
         length = word(region, pos + 4)
         require(len(found) < MAX_TREES and 40 <= length <= MAX_DTB and pos + length <= len(region),
                 "Invalid DT blob length or count")
-        found.append(describe(region[pos:pos + length]))
+        found.append((region[pos:pos + length], {}))
         pos += length
     return found
 
 
-def vendor_trees(stream):
+def trees(region):
+    return [dict(describe(blob), **meta) for blob, meta in tree_members(region)]
+
+
+def vendor_region(stream):
     """Seek past the vendor ramdisk. Never inspect the cmdline or extract a ramdisk."""
     head = stream.read(2128)
     require(len(head) >= 2112 and head[:8] == b"VNDRBOOT", "Expected vendor_boot")
@@ -246,4 +249,8 @@ def vendor_trees(stream):
     stream.seek(start)
     region = stream.read(size)
     require(len(region) == size, "Short vendor_boot DTB read")
-    return trees(region)
+    return region
+
+
+def vendor_trees(stream):
+    return trees(vendor_region(stream))

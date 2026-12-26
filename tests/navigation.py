@@ -98,6 +98,71 @@ def settings_test(browser,width):
  assert p.evaluate("calls.length===0&&document.querySelector('#notice').textContent.includes('RuStore')")
  p.close()
  print('PASS',width,'offline pixel parity and',sum(len(v) for v in routes.values()),'settings bridge routes')
+def stores_test(browser,width):
+ p=browser.new_page(viewport={"width":width,"height":int(width*9/16)},reduced_motion="reduce")
+ errors=[]
+ p.on('pageerror',lambda e: errors.append(str(e)))
+ p.add_init_script(MOCK+"""
+ net=false;window.notes=[];ch=[];items={};
+ entries=[{id:"other.app",name:"RuStore"},{id:"other.brand",name:"Wink"}];
+ TV.notice=(...v)=>notes.push(v);
+ TV.listing=(store,id)=>calls.push([store,id]);
+ """)
+ p.goto((ROOT/'home/assets/index.html').as_uri())
+ def check(cond):
+  assert p.evaluate(cond), (cond,p.evaluate('[modal?.panel,modal?.pos,calls]'),errors)
+ def keys(seq):
+  p.evaluate("a=>a.split(' ').forEach(k=>key(k))",seq)
+  assert not errors,errors
+ keys('Settings Down Down Down Enter Down Down Down Down Enter')
+ check("modal.panel==='picks'&&modal.items.length===8&&modal.items[0][3]==='Нет сети'")
+ keys('Enter Enter')
+ check("calls.pop()==='wifi'&&modal.panel==='picks'")
+ p.evaluate('net=true;networkChanged()')
+ check("modal.items[0][3]==='Нет магазина'&&!calls.includes('other.app')")
+ keys('Enter')
+ check("modal.panel==='shopChoice'&&modal.items[0][0]==='Проверить приложения'")
+ p.evaluate("""()=>{
+  closeMenu();net=false;delete prefs.picksSeen;
+  entries.push({id:'com.android.vending',name:'Маркет'},{id:'ru.vk.store.tv',name:'Программы'});
+  refresh();notes=[];net=true;networkChanged();refresh()
+ }""")
+ check("notes.length===1&&notes[0][1]==='Приложения для ТВ'&&JSON.parse(prefsData).picksSeen")
+ p.evaluate('calls=[];stores(4);key("Enter")')
+ check("""Array.from(document.querySelectorAll('.drawer button')).every(b=>{
+   const r=b.getBoundingClientRect(),label=b.querySelector('strong');
+   return r.top>=0&&r.bottom<=innerHeight&&label.scrollWidth<=label.clientWidth+1
+ })""")
+ packages=['ru.rt.video.app.tv','ru.kinopoisk.tv','ru.ivi.client','tv.okko.androidtv',
+           'com.vk.tv','ru.rutube.app.tv','com.yandex.browser.tv','com.android.chrome']
+ for i,pkg in enumerate(packages):
+  keys(('Down ' if i else '')+'Enter')
+  check("modal.panel==='shopChoice'&&modal.items.length==="+str(1 if i==7 else 2))
+  keys('Enter')
+  assert p.evaluate('calls.pop()')==['com.android.vending',pkg]
+  check("modal.panel==='picks'&&modal.pos==="+str(i))
+  if i!=7:
+   keys('Enter Down Enter')
+   assert p.evaluate('calls.pop()')==['ru.vk.store.tv',pkg]
+ p.evaluate("pauseUI();entries.push({id:'com.android.chrome',name:'Chrome'});resumeUI();refresh()")
+ check("modal.pos===7&&modal.items[7][3]==='Открыть'")
+ p.evaluate('net=false;networkChanged()')
+ keys('Enter')
+ check("calls.pop()==='com.android.chrome'")
+ p.evaluate('entries.pop();refresh()')
+ check("modal.pos===7&&modal.items[7][3]==='Нет сети'")
+ keys('Escape Down Enter')
+ check("modal.panel==='storeUpdates'&&modal.items.length===2")
+ keys('Down Enter')
+ check("calls.pop()==='ru.vk.store.tv'")
+ p.evaluate("entries=[];refresh()")
+ check("modal.pos===0&&modal.items[0][0]==='Проверить приложения'")
+ keys('Escape Escape')
+ check("modal.panel==='settings'&&modal.pos===3")
+ assert not errors,errors
+ p.close()
+ print('PASS',width,'eight TV choices, store handoff, offline, no store, return and updates')
+
 def studio_test(browser,width):
  p=browser.new_page(viewport={"width":width,"height":int(width*9/16)},timezone_id="UTC",reduced_motion="reduce")
  errors=[]
@@ -153,6 +218,10 @@ def cold_settings_test(browser,width):
  errors=[]
  p.on("pageerror",lambda e:errors.append(str(e)))
  p.add_init_script(MOCK+"net=false;prefsData=JSON.stringify({fixed:true});")
+ # Keep all seven keys in one burst even if a cold style calculation stalls
+ # the runner past the 175 ms repeat threshold. Advance the same timers below.
+ p.clock.install(time="2026-01-01T00:00:00Z")
+ p.clock.pause_at("2026-01-01T00:01:00Z")
  p.goto((ROOT/'home/assets/index.html').as_uri())
  p.evaluate("""()=>{
   window.previewLoads=[];
@@ -174,7 +243,7 @@ def cold_settings_test(browser,width):
   if(modal.pos!==7||$('.drawer')!==drawer||$('.drawer .focus span').textContent!=='New TV'||
      !drawer.textContent.includes('1080p'))throw Error('Recreated menu or stale value');
  }""")
- p.wait_for_timeout(275)
+ p.clock.run_for(275)
  assert p.evaluate("""()=>{
   if(previewLoads.length!==2||!previewLoads[0].url.endsWith('wifi.webp')||
       !previewLoads[1].url.endsWith('gear.webp'))return false;
@@ -714,6 +783,7 @@ if __name__=="__main__":
    feedback_test(b,w)
    test(b,w)
    settings_test(b,w)
+   stores_test(b,w)
    studio_test(b,w)
    remote_test(b,w)
    source_test(b,w)

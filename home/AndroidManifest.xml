@@ -8,6 +8,7 @@
 <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
 <uses-permission android:name="com.android.providers.tv.permission.READ_EPG_DATA"/>
 <queries><package android:name="studio.varden.setup"/><intent><action android:name="com.google.android.intent.action.CONNECT_INPUT"/></intent><package android:name="com.google.android.gms"/><package android:name="com.google.android.gsf.login"/><package android:name="com.android.vending"/>
+<package android:name="ru.vk.store.tv"/><package android:name="ru.vk.store"/>
 <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LEANBACK_LAUNCHER"/></intent>
 <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
 </queries>
