@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED, BadZipFile
 
 import board_dtb as dt
+from h618_boot_paths import choices, embedded
 from review_dz432 import PHYSICAL_TARGET, DATA_MIN, primary_gpt, check_layout, check_trees
 
 LIMIT = 6 << 30
@@ -63,7 +64,8 @@ def scenario(data, report, pin):
     patch = pick("overlay", True)
     before = dt.describe(base)
     after = merge(base, patch)
-    return {"selection": "pinned experiment only", "bootloader_selection_known": False,
+    return {"reference_conditions": choices(dt.nodes(base)),
+            "selection": "pinned experiment only", "bootloader_selection_known": False,
             "changes": differences(before, after), "after_sha256": after["sha256"],
             "pmic": after["pmic"], "cpu_supplies": after["cpu_supplies"],
             "controllers": after.get("controllers", {}), "signals": after.get("signals", {}),
@@ -119,6 +121,7 @@ def survey(data):
             issues.append("Declared disk smaller than observed /data. Check final layout")
     if not result["tables"]:
         issues.append("No validated primary GPT visible. Final layout unknown")
+    result["android_headers"] = embedded(data, positions)
     result["issues"] = list(dict.fromkeys(issues))
     result["analysis"] = "review_required" if bases else "inconclusive"
     return result
@@ -176,6 +179,7 @@ def main():
             print("No usable IMG survey:", type(exc).__name__)
             return 2
         if pin is not None:
+            print(json.dumps({"android_headers": result["android_headers"]}), flush=True)
             print(json.dumps({"scenario": result.pop("scenario"),
                               "unverified_android_labels": result["unverified_android_labels"]},
                              ensure_ascii=True, separators=(",", ":")))

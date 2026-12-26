@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'tools/fetch_tx68.py'
+      - 'tools/h618_boot_paths.py'
       - 'tools/review_tx68_6521.py'
 permissions:
   contents: read
