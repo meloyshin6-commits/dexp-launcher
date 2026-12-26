@@ -12,7 +12,7 @@ java -m jdk.compiler/com.sun.tools.javac.Main -encoding UTF-8 -g:none -source 8 
 java -cp "$B/lib/d8.jar" com.android.tools.r8.D8 --min-api 26 --lib "$J" --output "$D/dex" "$D"/classes/studio/varden/diagnostics/*.class
 (cd "$D/dex"; zip -q ../base.apk classes.dex)
 "$B/zipalign" -f 4 "$D/base.apk" "$D/aligned.apk"
-apk=Varden-Diagnostics-2.0.apk
+apk=Varden-Diagnostics-2.1.apk
 java -jar "$B/lib/apksigner.jar" sign --ks "${KEYSTORE:?}" --ks-pass "file:${PASSWORD_FILE:?}" --v4-signing-enabled false --out "$apk" "$D/aligned.apk"
 java -jar "$B/lib/apksigner.jar" verify --verbose --print-certs "$apk"
 "$B/zipalign" -c 4 "$apk"

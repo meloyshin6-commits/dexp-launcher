@@ -21,7 +21,7 @@ public final class Report extends Activity {
   Page(String n){name=n;}
   void put(String k,String value){String s=clean(value);rows.add(new String[]{k,s.isEmpty()?EMPTY:s});}
  }
- LinearLayout panel;TextView status;int pos=-3,u;boolean ready;String last="Нажмите стрелку";
+ LinearLayout panel;TextView status;int pos=START,u;boolean ready;String last="Нажмите стрелку";
  protected void onCreate(Bundle b){
   super.onCreate(b);
   u=Math.max(1,getResources().getDisplayMetrics().widthPixels/100);
@@ -35,6 +35,7 @@ public final class Report extends Activity {
     for(Page pg:photos)pg.put("Сведения","Часть данных недоступна");
    }
    transferPage();
+   destinations=LocalDownloads.targets(this);
    runOnUiThread(()->{if(!isFinishing()&&!isDestroyed()){ready=true;show();}});
   }).start();
  }
@@ -163,7 +164,7 @@ public final class Report extends Activity {
  void photo(int n){
   Page p=photos[n];panel.removeAllViews();panel.setPadding(5*u,3*u,5*u,2*u);
   LinearLayout top=new LinearLayout(this);
-  TextView title=fit("VΛRDEN    /    ДИАГНОСТИКА    2.0",1.62f,AQUA,1);
+  TextView title=fit("VΛRDEN    /    ДИАГНОСТИКА    2.1",1.62f,AQUA,1);
   top.addView(title,new LinearLayout.LayoutParams(0,-1,1));
   TextView badge=fit("ФОТО   "+(n+1)+"   ИЗ   2",1.75f,AQUA,1);
   badge.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);top.addView(badge,u*23,-1);
@@ -179,25 +180,122 @@ public final class Report extends Activity {
    line.addView(fit(row[1],2.15f,WHITE,2),new LinearLayout.LayoutParams(0,-1,1));
    panel.addView(line,new LinearLayout.LayoutParams(-1,0,1));
   }
-  status=fit(n==0?"Сфотографируйте экран     •     ОК   Второе фото     •     Назад   Выход":
-    "ОК   Сохранить ZIP     •     ◀   Первое фото     •     ▶   Подробности     •     Назад   Выход",1.64f,AQUA,1);
+  status=fit(n==0?"Сфотографируйте экран     •     ОК   Второе фото     •     Назад   К сверке":
+    "ОК   К сверке и ZIP     •     ◀   Первое фото     •     ▶   Подробности     •     Назад   К сверке",1.64f,AQUA,1);
   panel.addView(status,-1,5*u);
   panel.setOnClickListener(v->{if(n==0)turn(1);else exportZip();});
   panel.setOnLongClickListener(v->{exportZip();return true;});
  }
+ // The first screen remains useful even if the TV has no file picker or mounted USB.
+ static final int START=-4;
+ static final String ZIP="Varden-Diagnostics-2.1.zip";
+ List<LocalDownloads.Target> destinations;
+ int targetIndex;
+ String result="";
+ boolean failed;
+ final Map<String,String> lastSaved=new HashMap<>();
+
+ void radioLine(String name,String hash,String match,int color,int index){
+  LinearLayout line=new LinearLayout(this);
+  if(index>0)line.setBackgroundColor(index%2==0?0x2443b7c2:0x14398ca6);
+  line.setPadding(u,0,u,0);
+  float size=index==0?1.48f:1.92f;
+  line.addView(fit(name,size,index==0?DIM:WHITE,1),36*u,-1);
+  line.addView(fit(hash,size,index==0?DIM:0xffbed6f1,1),25*u,-1);
+  line.addView(fit(match,size,color,1),new LinearLayout.LayoutParams(0,-1,1));
+  panel.addView(line,new LinearLayout.LayoutParams(-1,0,1));
+ }
+ void startScreen(){
+  panel.removeAllViews();panel.setPadding(5*u,2*u,5*u,2*u);
+  panel.addView(fit("VΛRDEN   /   ДИАГНОСТИКА    2.1                         "+Build.DISPLAY,1.65f,AQUA,1),-1,4*u);
+  TextView title=fit("Сверка драйверов",2.95f,WHITE,1);
+  title.setTypeface(Typeface.DEFAULT_BOLD);panel.addView(title,-1,5*u);
+  radioLine("Файл AIC","Начало SHA-256","Совпадение",DIM,0);
+  String dir=inv.radioDir();int i=0;
+  for(String name:new TreeSet<>(Reference.RADXA.keySet())){
+   String h=inv.hashes.get(dir+name),match=inv.match(name);
+   radioLine(name,h==null?"—":h.substring(0,12),match,
+    h==null?DIM:match.equals("отличается")?0xffffcf8c:AQUA,++i);
+  }
+  String modules="Ядро модулей     BSP  "+inv.moduleRelease("aic8800_bsp")+"     FDRV  "+inv.moduleRelease("aic8800_fdrv")
+     +"     BT  "+inv.moduleRelease("aic8800_btlpm")+"     Mali  "+inv.moduleRelease("mali_kbase");
+  panel.addView(fit(modules,1.67f,WHITE,1),-1,4*u);
+  String selected=destinations.get(targetIndex).label;
+  if(Build.VERSION.SDK_INT>=29)selected+="   /   Download";
+  TextView target=fit(destinations.size()>1?"◀     "+selected+"     ▶":selected,1.91f,WHITE,1);
+  target.setGravity(Gravity.CENTER);target.setBackgroundColor(0xff1b6084);
+  panel.addView(target,-1,5*u);
+  String message=result;
+  if(message.isEmpty())message=destinations.size()>1?"Выберите накопитель стрелками ◀  ▶":"Для сверки можно просто сфотографировать этот экран";
+  status=fit(message,1.91f,failed?0xffffc384:AQUA,1);
+  panel.addView(status,-1,4*u);
+  String hint=saving?"Не отключайте накопитель до завершения записи":
+   "ОК   Сохранить ZIP      •      ↓   Сведения      •      Меню   Обновить список      •      Назад   Выход";
+  panel.addView(fit(hint,1.59f,WHITE,1),-1,3*u);
+  panel.setOnClickListener(v->exportZip());panel.setOnLongClickListener(v->{refreshTargets();return true;});
+ }
+ void selectTarget(int step){
+  if(saving||destinations.size()<2)return;
+  targetIndex=(targetIndex+destinations.size()+step)%destinations.size();
+  result="";failed=false;show();
+ }
+ void refreshTargets(){
+  if(!ready||saving)return;
+  saving=true;result="Проверяю накопители…";failed=false;show();
+  new Thread(()->{
+   List<LocalDownloads.Target> next=LocalDownloads.targets(this);
+   runOnUiThread(()->{
+    if(isFinishing()||isDestroyed())return;
+    destinations=next;targetIndex=0;lastSaved.clear();saving=false;
+    result=next.size()>1?"Выберите накопитель стрелками ◀  ▶":"Для записи доступен только один вариант";
+    show();
+   });
+  }).start();
+ }
+ void directSave(boolean zip,String text){
+  if(saving||!ready)return;
+  LocalDownloads.Target target=destinations.get(targetIndex);
+  String key=target.id+(zip?"/zip":"/txt");
+  pos=START;
+  if(zip&&lastSaved.containsKey(key)){
+   result="Уже сохранён   ·   "+lastSaved.get(key);failed=false;show();return;
+  }
+  saving=true;failed=false;result="Запись и проверка…";show();
+  new Thread(()->{
+   String path=null;
+   try{
+    path=LocalDownloads.save(this,target,zip?ZIP:"Varden-Diagnostics.txt",zip?"application/zip":"text/plain",
+     out->{if(zip)inv.zip(out,archiveText());else out.write(text.getBytes("UTF-8"));});
+   }catch(Exception ignored){}
+   final String location=path;
+   runOnUiThread(()->{
+    if(isFinishing()||isDestroyed())return;
+    saving=false;failed=location==null;
+    if(failed)result=destinations.size()>1?"Запись не подтверждена. Выберите другой накопитель или пришлите фото.":"Запись не подтверждена. Сфотографируйте этот экран.";
+    else{
+     result=(zip?"ZIP":"TXT")+" сохранён и проверен   ·   "+location;
+     if(zip)lastSaved.put(key,location);
+    }
+    show();
+   });
+  }).start();
+ }
+
  void exportZip(){
   if(saving||!ready)return;
+  if(pos!=START){pos=START;show();return;}
+  if(Build.VERSION.SDK_INT>=29){directSave(true,null);return;}
   try{
    startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-    .setType("application/zip").putExtra(Intent.EXTRA_TITLE,"Varden-Diagnostics-2.0.zip"),8);
-  }catch(Exception ex){notice("Не удалось открыть выбор папки. Достаточно двух фото.");}
+    .setType("application/zip").putExtra(Intent.EXTRA_TITLE,ZIP),8);
+  }catch(Exception ex){notice("Выбор папки недоступен. Сфотографируйте сверку драйверов.");}
  }
  void notice(String s){
   if(isDestroyed()||isFinishing())return;
   Toast.makeText(this,s,Toast.LENGTH_LONG).show();
  }
  String archiveText(){
-  StringBuilder b=new StringBuilder("VΛRDEN Diagnostics 2.0\nЛокальная диагностика. Только доступные данные.\n");
+  StringBuilder b=new StringBuilder("VΛRDEN Diagnostics 2.1\nЛокальная диагностика. Только доступные данные.\n");
   for(Page p:photos)for(String[] row:p.rows)b.append(row[0]+" = "+row[1]+"\n");
   b.append("Из /proc/modules = "+loadedModules()+"\nИз /sys/module = "+sysModules()+"\n");
   for(Page p:pages)if(p.name.equals("Декодеры видео"))for(String[] row:p.rows)b.append(row[0]+" = "+row[1]+"\n");
@@ -205,6 +303,7 @@ public final class Report extends Activity {
  }
 
  void show(){
+  if(pos==START){startScreen();return;}
   if(pos<-1){photo(pos+3);return;}
   if(pos<0){summary();return;}
   panel.setPadding(5*u,3*u,5*u,2*u);
@@ -225,15 +324,31 @@ public final class Report extends Activity {
   panel.addView(status,-1,4*u);
   panel.setOnClickListener(v->turn(1));panel.setOnLongClickListener(v->{export();return true;});
  }
- void turn(int d){if(ready){pos=(pos+3+d+pages.size()+3)%(pages.size()+3)-3;show();}}
- public void onBackPressed(){if(pos>=0){pos=-1;show();}else if(pos==-1){pos=-3;show();}else finish();}
+ void turn(int d){if(ready&&!saving){pos=START+Math.floorMod(pos-START+d,pages.size()-START);show();}}
+ public void onBackPressed(){
+  if(saving)return;
+  if(!ready||pos==START){finish();return;}
+  pos=pos>=0?-1:pos==-1?-3:START;show();
+ }
  static String input(InputDevice dev){
   if(dev==null)return "";
   return clean(dev.getName())+String.format(Locale.ROOT,"   [%04X / %04X]",dev.getVendorId(),dev.getProductId());
  }
  public boolean dispatchKeyEvent(KeyEvent e){
   int k=e.getKeyCode();
-  if(k==4)return super.dispatchKeyEvent(e);
+  if(k==4){
+   if(e.getAction()==KeyEvent.ACTION_UP&&!e.isCanceled())onBackPressed();
+   return true;
+  }
+  if(ready&&pos==START&&(k==82||k==165||k==21||k==22||k==23||k==66||k==160||k==19||k==20)){
+   if(e.getAction()==KeyEvent.ACTION_DOWN&&e.getRepeatCount()==0&&!saving){
+    if(k==21||k==22)selectTarget(k==21?-1:1);
+    else if(k==82||k==165)refreshTargets();
+    else if(k==19||k==20)turn(1);
+    else exportZip();
+   }
+   return true;
+  }
   if(e.getAction()==0&&e.getRepeatCount()==0){
    last=input(e.getDevice())+"   "+KeyEvent.keyCodeToString(k)+"   scan "+e.getScanCode();
    if(k==82||k==165){if(ready){if(pos<-1)exportZip();else export();}return true;}
@@ -247,7 +362,14 @@ public final class Report extends Activity {
   if(k==82||k==165||k==21||k==19||k==22||k==20||k==23||k==66||k==160)return true;
   return super.dispatchKeyEvent(e);
  }
+ String textReport(){
+  StringBuilder b=new StringBuilder("VΛRDEN Diagnostics 2.1\n");
+  for(Page p:pages){b.append("\n").append(p.name).append("\n");for(String[] r:p.rows)b.append(r[0]).append(" = ").append(r[0].equals("Последняя кнопка")?last:r[1]).append("\n");}
+  return b.toString();
+ }
  void export(){
+  if(!ready||saving)return;
+  if(Build.VERSION.SDK_INT>=29){directSave(false,textReport());return;}
   try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain").putExtra(Intent.EXTRA_TITLE,"Varden-Diagnostics.txt"),7);}
   catch(Exception ex){Toast.makeText(this,"На приставке нет выбора файлов. Сфотографируйте сводку.",1).show();}
  }
@@ -268,10 +390,8 @@ public final class Report extends Activity {
    return;
   }
   if(req!=7||code!=RESULT_OK||data==null||data.getData()==null)return;
-  StringBuilder b=new StringBuilder("VΛRDEN Diagnostics 2.0\n");
-  for(Page p:pages){b.append("\n").append(p.name).append("\n");for(String[] r:p.rows)b.append(r[0]).append(" = ").append(r[0].equals("Последняя кнопка")?last:r[1]).append("\n");}
   try(OutputStream stream=getContentResolver().openOutputStream(data.getData(),"wt")){
-   stream.write(b.toString().getBytes("UTF-8"));Toast.makeText(this,"Отчёт сохранён",0).show();
+   stream.write(textReport().getBytes("UTF-8"));Toast.makeText(this,"Отчёт сохранён",0).show();
   }catch(Exception ex){Toast.makeText(this,"Не удалось сохранить. Сфотографируйте сводку.",1).show();}
  }
  void collect(){
@@ -338,8 +458,8 @@ public final class Report extends Activity {
    }
  void transferPage(){
   Page p=page("Передача отчёта");
-  p.put("ОК","Сохранить все страницы в один TXT через системное меню");
-  p.put("Без выбора файлов","Сфотографируйте два экрана при запуске");
+  p.put("ОК","Сохранить TXT на выбранный при старте накопитель");
+  p.put("Без выбора файлов","Сфотографируйте экран «Сверка драйверов»");
   p.put("Данные","Включены версии системы и имена устройств ввода");
   p.put("Конфиденциальность","Приложение не запрашивает серийный номер, MAC или пароли");
   p.put("Ограничения","Пустые поля означают, что Android не отдал значение");

@@ -11,12 +11,14 @@ import static studio.varden.diagnostics.Probe.*;
 final class Inventory {
  static final String[] MOD={"aic8800_bsp","aic8800_fdrv","aic8800_btlpm","bluetooth","mali_kbase","r8152","sunxi-hci","gpio-sunxi","ehci-sunxi","ohci-sunxi","fd650"};
  static final String[] LIB={"libbt-aic.so","egl/libGLES_mali.so","hw/hwcomposer.apollo.so","hw/gralloc.apollo.so","hw/audio.primary.apollo.so","libOmxVdec.so","libvdecoder.so","libvideoengine.so"};
+ static final String[] RADIO_DIRS={"vendor/etc/firmware/","vendor/firmware/","system/etc/firmware/"};
  static final String[] MEDIA={"media_codecs.xml","media_codecs_performance.xml","media_codecs_allwinner_video.xml"};
  static final String[] PROP={"ro.build.display.id","ro.build.version.release","ro.build.version.incremental","ro.build.version.security_patch","ro.build.fingerprint","ro.vendor.build.fingerprint","ro.build.tags","ro.build.type","ro.build.id","ro.product.brand","ro.product.name","ro.product.device","ro.board.platform","ro.product.cpu.abilist","ro.vendor.api_level","ro.vndk.version"};
  static final int MB=1024*1024, TOTAL=20*MB;
  final File root;
  final Map<String,byte[]> files=new LinkedHashMap<>();
  final Map<String,String> hashes=new LinkedHashMap<>();
+ final Map<String,String> moduleVersions=new LinkedHashMap<>();
  final Set<String> releases=new TreeSet<>();
  final Set<String> labels=new LinkedHashSet<>();
  final Set<String> seen=new HashSet<>();
@@ -85,6 +87,7 @@ final class Inventory {
    byte[] safe=library?null:filtered(raw,path);
    if(path.endsWith(".ko")){
     String version=ModuleInfo.release(raw);
+    moduleVersions.put(path,version);
     if(!version.isEmpty())releases.add(version);
    }
    String hash;
@@ -113,7 +116,7 @@ final class Inventory {
    for(String n:names(new File(root,dir).getPath()))
     if(n.matches("media_codecs_[a-zA-Z0-9_.-]{1,64}\\.xml"))take(dir+n,"video");
   }
-  for(String dir:new String[]{"vendor/etc/firmware/","vendor/firmware/","system/etc/firmware/"}){
+  for(String dir:RADIO_DIRS){
    for(String n:new TreeSet<>(Reference.APOLLO.keySet()))if(!n.endsWith(".xml"))take(dir+n,"radio");
   }
   for(String dir:new String[]{"vendor/usr/keylayout/","odm/usr/keylayout/","system/usr/keylayout/"}){
@@ -142,19 +145,40 @@ final class Inventory {
   }
   return "нет данных";
  }
- String radio(){
-  int most=0,apollo=0,radxa=0;
-  for(String dir:new String[]{"vendor/etc/firmware/","vendor/firmware/","system/etc/firmware/"}){
-   int n=0,a=0,r=0;
-   for(String key:Reference.RADXA.keySet()){
-    String h=hashes.get(dir+key);
-    if(h==null)continue;n++;
-    if(h.equals(Reference.APOLLO.get(key)))a++;
-    if(h.equals(Reference.RADXA.get(key)))r++;
-   }
-   if(n>most){most=n;apollo=a;radxa=r;}
+ // All comparisons use one directory. A tie keeps the first one in scan order.
+ String radioDir(){
+  String chosen="";int most=0;
+  for(String dir:RADIO_DIRS){
+   int n=0;
+   for(String key:Reference.RADXA.keySet())if(hashes.containsKey(dir+key))n++;
+   if(n>most){most=n;chosen=dir;}
   }
-  return most==0?"нет данных":most+"/8   ·   Apollo "+apollo+"   ·   Radxa "+radxa;
+  return chosen;
+ }
+ String radio(){
+  int n=0,a=0,r=0;
+  String dir=radioDir();
+  for(String key:Reference.RADXA.keySet()){
+   String h=hashes.get(dir+key);
+   if(h==null)continue;
+   n++;
+   if(h.equals(Reference.APOLLO.get(key)))a++;
+   if(h.equals(Reference.RADXA.get(key)))r++;
+  }
+  return n==0?"нет данных":n+"/8   ·   Apollo "+a+"   ·   Radxa "+r;
+ }
+ String match(String name){
+  String h=hashes.get(radioDir()+name);
+  if(h==null)return "нет данных";
+  boolean a=h.equals(Reference.APOLLO.get(name)),r=h.equals(Reference.RADXA.get(name));
+  return a&&r?"Apollo + Radxa":a?"Apollo":r?"Radxa":"отличается";
+ }
+ String moduleRelease(String name){
+  Set<String> found=new LinkedHashSet<>();
+  for(Map.Entry<String,String> m:moduleVersions.entrySet()){
+   if(m.getKey().endsWith("/"+name+".ko"))found.add(m.getValue().isEmpty()?"?":m.getValue());
+  }
+  return found.isEmpty()?"—":join(found);
  }
  String mods(){
   List<String> values=new ArrayList<>();
