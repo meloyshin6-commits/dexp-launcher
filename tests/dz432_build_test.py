@@ -74,6 +74,20 @@ class BoardTests(unittest.TestCase):
                 board.prepare(self.root,self.base)
         self.assertFalse((self.root/board.MODULE).exists())
 
+    def test_matching_label_does_not_make_a_platform(self):
+        self.stage_files()
+        self.write(self.base,"PRODUCT_MODEL := DZ-432\nTARGET_BOARD_IC := h618\n")
+        missing=("build/soong/Android.bp","bionic/libc/Android.bp","system/core/init/Android.bp")
+        for path in missing:
+            (self.root/path).unlink()
+        with patch.object(board,"patch",return_value={}):
+            issues=board.inspect_source(self.root,self.base)
+            for path in missing:
+                self.assertIn("Missing "+path,issues)
+            with self.assertRaises(ValueError):
+                board.prepare(self.root,self.base)
+        self.assertFalse((self.root/board.MODULE).exists())
+
     def test_bad_path(self):
         self.stage_files()
         for bad in ["../other.mk","/tmp/demo.mk","vendor/../test.mk",

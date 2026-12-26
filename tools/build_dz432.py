@@ -21,7 +21,11 @@ SRC = Path(__file__).resolve().parents[1]
 MODULE = Path("vendor/varden/tv")
 UI = Path("frameworks/base/packages/SystemUI")
 BASE_FILES = ("build/envsetup.sh", "build/make/core/Makefile",
-              "build/soong/soong_ui.bash", "system/update_engine/update_engine.conf")
+              "build/soong/soong_ui.bash", "system/update_engine/update_engine.conf",
+              # An extracted SystemUI review folder is not an Android build tree.
+              "build/soong/Android.bp", "frameworks/base/core/java/android/os/Build.java",
+              "frameworks/base/core/res/AndroidManifest.xml", "system/core/init/Android.bp",
+              "bionic/libc/Android.bp", "art/runtime/Android.bp")
 IMAGES = ("boot", "vendor_boot", "dtbo", "vbmeta", "system", "vendor")
 ICONS = ("VardenStep.ogg", "VardenSelect.ogg", "VardenBack.ogg")
 MARKER = "firmware/varden_dz432.mk"

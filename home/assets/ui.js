@@ -52,6 +52,8 @@ function clock(){
 // Build indexes once per feed snapshot. The sort comparator and D-pad
 // handlers only need lookups, not a full scan for each installed app.
 const emptyList=Object.freeze([]);
+const preferred=['wink','kp','ivi','okko'];
+const rank=a=>preferred.includes(a.service)?preferred.indexOf(a.service):4;
 let grouped=new Map(),catalogs=new Map(),continued=[];
 function indexChannels(){
  const installed=new Map(apps.map(a=>[a.id,a]));
@@ -64,13 +66,12 @@ function indexChannels(){
   grouped.get(m.pkg).push(m)
  }
  for(const a of apps){
-  const local=grouped.get(a.id),remote=feed[a.service];
-  catalogs.set(a.id,local&&remote?local.concat(remote):local||remote||emptyList)
+  catalogs.set(a.id,grouped.get(a.id)||emptyList)
  }
 }
 function listFor(a){
  if(!a||!connected)return emptyList;
- return a.web?feed[a.service]||emptyList:catalogs.get(a.id)||emptyList
+ return catalogs.get(a.id)||emptyList
 }
 function service(m){return (brands[m.service]||[])[0]||m.provider||''}
 function networkChanged(){
@@ -113,9 +114,7 @@ function syncFeeds(resuming=false){
  feed=JSON.parse(feeds);channel=JSON.parse(channels);
  lastFeedJSON=feeds;lastChannelJSON=channels;
  indexChannels();
- let base=apps.slice().sort((a,b)=>Number(!!listFor(b).length)-Number(!!listFor(a).length)||Number(!!b.service)-Number(!!a.service)||a.name.localeCompare(b.name));
- let web=!connected||prefs.noWeb?[]:['kion','start','ivi'].filter(s=>!pkg(s)&&feed[s]&&feed[s].length).map(s=>({id:'web-'+s,name:brands[s][0],service:s,web:true}));
- let pool=base.filter(a=>listFor(a).length).concat(web,base.filter(a=>!listFor(a).length));
+ let pool=apps.slice().sort((a,b)=>rank(a)-rank(b)||Number(!!listFor(b).length)-Number(!!listFor(a).length)||Number(!!b.service)-Number(!!a.service)||a.name.localeCompare(b.name));
  let pins=(prefs.pins||[]).map(id=>pool.find(a=>a.id===id)).filter(Boolean);
  dock=pins.concat(pool.filter(a=>!pins.includes(a))).slice(0,5).concat(grid);
  idx=Math.max(0,dock.findIndex(a=>a.id===prev));if(prev==='grid'&&dock.length>1&&zone==='dock'&&!interacted)idx=0;
@@ -134,8 +133,7 @@ function rebuild(){
  add('Продолжить просмотр',continued);
  add('Мой список',prefs.saved||[]);
  let shelves=[];
- for(let a of apps){let items=grouped.get(a.id);if(items?.length)shelves.push({name:a.name,items})}
- for(let s of ['kion','start','ivi'])if((!prefs.noWeb||pkg(s))&&feed[s]&&feed[s].length)shelves.push({name:brands[s][0],items:feed[s]});
+ for(let a of apps.slice().sort((a,b)=>rank(a)-rank(b))){let items=grouped.get(a.id);if(items?.length)shelves.push({name:a.name,items})}
  let mixed=[];for(let j=0;j<20;j++)for(let r of shelves)if(r.items[j])mixed.push(r.items[j]);
  add('Фильмы и сериалы',mixed);rows.push(...shelves);
  if(!rows.length&&view){zone='dock';view=0;slide=0}
@@ -143,17 +141,24 @@ function rebuild(){
 }
 function art(m){return 'https://art.varden.invalid/'+encodeURIComponent(m.image)}
 let lastSelection=-Infinity;
+function wallpaper(show){
+ const image=['tide','prism','orbit'][idx%3];
+ const layer=$('#scene').style;
+ if(!show||prefs.plain)layer.removeProperty('background-image');
+ else layer.backgroundImage='url("walls/'+image+'.webp")';
+ layer.backgroundSize='cover';layer.backgroundPosition='center'
+}
 function picture(m){
  let url=m&&m.image||'';if(current===url&&url)return;current=url;
  let seq=++artSeq;clearTimeout(delay);let scene=$('#scene');
  // Focus and labels move immediately. Skip intermediate downloads while a direction is held.
  let now=performance.now(),rapid=now-lastSelection<175;lastSelection=now;
- if(!url){if(scene.firstChild)scene.textContent='';return}
+ if(!url){wallpaper(true);if(scene.firstChild)scene.textContent='';return}
  delay=setTimeout(()=>{
   let img=new Image();img.onload=()=>{if(!active||seq!==artSeq)return;if(img.naturalHeight>img.naturalWidth)img.className='portrait';
   while(scene.children.length>1)scene.removeChild(scene.firstChild);
-  scene.appendChild(img);setTimeout(()=>{if(seq===artSeq)while(scene.children.length>1)scene.removeChild(scene.firstChild)},420)};
-  img.onerror=()=>{if(seq===artSeq){scene.innerHTML='';current='';let a=dock[idx];if(a&&a!==grid){$('#identity').innerHTML='';$('#identity').appendChild(tile(a))}}};img.src=art(m);
+  wallpaper(false);scene.appendChild(img);setTimeout(()=>{if(seq===artSeq)while(scene.children.length>1)scene.removeChild(scene.firstChild)},420)};
+  img.onerror=()=>{if(seq===artSeq){scene.innerHTML='';wallpaper(true);current='';let a=dock[idx];if(a&&a!==grid){$('#identity').innerHTML='';$('#identity').appendChild(tile(a))}}};img.src=art(m);
  },rapid?(prefs.light?165:140):66)
 }
 // A D-pad move can change just the focused control. Retain the decoded
@@ -186,7 +191,6 @@ function tile(a){
   if(a.service==='grid'){t.setAttribute('aria-label','Все приложения');t.innerHTML=icon('grid')}
   else if(a.service==='yt')t.innerHTML='<span style="color:#111"><b style="background:red;color:white;padding:.05em .36em;border-radius:.34em;font-size:.73em">▶</b> YouTube</span>';
   else t.textContent=b[0];
-  if(a.web)t.appendChild(el('span','badge','Веб'));
  }else{t.classList.add('appicon');if(a.icon){let img=new Image();img.src=a.icon;t.appendChild(img);}t.appendChild(el('small','',a.name))}
  return t
 }
@@ -348,7 +352,7 @@ function bookmark(m){
  }
  render();note(i<0?'Добавлено в мой список':'Убрано из списка',m.name||'',1)
 }
-function openApp(a){if(a===grid)allApps();else if(a.web)library(brands[a.service][0]);else tv.launch(a.id)}
+function openApp(a){if(a===grid)allApps();else tv.launch(a.id)}
 function library(name){
  if(!connected){note('Нет интернета · доступны установленные приложения');return}
  if(!rows.length){note('Пока нет подборок. Проверьте сеть');return}
@@ -619,8 +623,8 @@ function display(pos=0){
  menu('Главный экран',[
  ['Автосмена афиш',()=>flip('fixed',0),'sync',prefs.fixed?'Выкл':'Вкл'],
  ['Облегчённый режим',()=>flip('light',1),'tv',prefs.light?'Вкл':'Выкл'],
- ['Веб-подборки без приложений',()=>flip('noWeb',2),'grid',prefs.noWeb?'Выкл':'Вкл'],
- ['Обновить подборки',()=>{if(connected)tv.reload();note(connected?'Обновляем каталоги':'Нет подключения к интернету')},'sync'],
+ ['Фон без рекомендаций',()=>{flip('plain',2);wallpaper(!lastMovie)},'grid',prefs.plain?'Однотонный':'Иллюстрации'],
+ ['Обновить подборки',()=>{if(connected)tv.reload();note(connected?'Обновляем рекомендации':'Нет подключения к интернету')},'sync'],
  ['Вернуть порядок приложений',()=>{prefs.pins=[];save();syncFeeds();idx=0;goHome()},'grid'],
  ['Выбор главного экрана',()=>tv.launch('home'),'home']
  ],'При быстрой прокрутке загружаем меньше промежуточных афиш. Качество картинки сохраняется.',pos,false,()=>settings(5),'home')

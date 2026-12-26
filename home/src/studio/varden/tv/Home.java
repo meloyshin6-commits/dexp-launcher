@@ -41,7 +41,7 @@ public class Home extends Activity {
   }
  };
  private boolean watchingPackages;
- final Runnable poll=new Runnable(){public void run(){if(!foreground||backup)return;feeds.update(false);timer.postDelayed(this,900000);}};
+ final Runnable poll=new Runnable(){public void run(){if(!foreground||backup)return;feeds.update(false);if(ready&&!apps.isEmpty()&&packagesWindow.reuse(android.os.SystemClock.elapsedRealtime(),watchingPackages))timer.postDelayed(updateChannels,500);else if(ready)timer.postDelayed(rescan,500);timer.postDelayed(this,900000);}};
  WebView web;
  Feedback feedback;
  volatile String catalog="[]";
@@ -131,6 +131,10 @@ public class Home extends Activity {
     public WebResourceResponse shouldInterceptRequest(WebView w,WebResourceRequest r){
      String u=r.getUrl().toString(),prefix="https://art.varden.invalid/";
      if(u.startsWith(prefix))return feeds.art(u.substring(prefix.length()));
+     if(u.matches("https://tv[.]varden[.]invalid/walls/(tide|prism|orbit)[.]webp")){
+      try{return new WebResourceResponse("image/webp",null,getAssets().open("walls/"+r.getUrl().getLastPathSegment()));}
+      catch(java.io.IOException ignored){return new WebResourceResponse("text/plain","UTF-8",null);}
+     }
      if(u.matches("https://tv[.]varden[.]invalid/intro/(remote|globe|wifi|account|clock|display|gear|grid|sound)[.]webp")){
       try{
        return new WebResourceResponse("image/webp",null,getAssets().open("intro/"+r.getUrl().getLastPathSegment()));
@@ -176,7 +180,7 @@ public class Home extends Activity {
  }
  void js(String s){if(web!=null&&ready)web.evaluateJavascript(s,null);}
  public void onWindowFocusChanged(boolean f){super.onWindowFocusChanged(f);if(f)getWindow().getDecorView().setSystemUiVisibility(5894);}
- public void onResume(){super.onResume();foreground=true;watch();if(web==null)return;feeds.setActive(true);web.onResume();js("resumeUI()");timer.removeCallbacks(poll);poll.run();
+ public void onResume(){super.onResume();foreground=true;watch();if(web==null)return;feeds.setActive(true);web.onResume();js("resumeUI()");timer.removeCallbacks(poll);feeds.update(false);timer.postDelayed(poll,900000);
   // Leave the first frames for the existing UI. A quick round trip still
   // refreshes watch progress, without reloading every package label and icon.
   if(ready&&packagesWindow.reuse(android.os.SystemClock.elapsedRealtime(),watchingPackages)){
@@ -381,7 +385,7 @@ public class Home extends Activity {
   }
   @JavascriptInterface public void weather(boolean enabled){feeds.weather(enabled);}
   @JavascriptInterface public String feeds(){return feeds.snapshot();}
-  @JavascriptInterface public void reload(){feeds.update(true);}
+  @JavascriptInterface public void reload(){feeds.update(true);timer.removeCallbacks(rescan);timer.postDelayed(rescan,500);}
   @JavascriptInterface public String channelList(){return channels;}
   @JavascriptInterface public boolean online(){
    android.net.ConnectivityManager cm=(android.net.ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);

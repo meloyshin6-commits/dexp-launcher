@@ -59,55 +59,35 @@ final class Feeds {
  String snapshot(){
   JSONObject data=new JSONObject();
   try{
-   for(String s:Catalog.sources)data.put(s,new JSONArray(cache.getString(s,"[]")));
+
    if(cache.getBoolean("showWeather",false)&&System.currentTimeMillis()-cache.getLong("stamp3",0)<7200000)data.put("temp",cache.getString("temp",""));
   }catch(Exception ignored){}
   return data.toString();
  }
  long last;
- final boolean[] running=new boolean[4];
+ private boolean running;
  synchronized void update(boolean force){
   final int ticket=downloads.generation();
-  long now=System.currentTimeMillis();if(!current(ticket)||pool.isShutdown()||(force&&now>=last&&now-last<5000))return;
+  long now=System.currentTimeMillis();
+  if(!current(ticket)||pool.isShutdown()||running||(force&&now>=last&&now-last<5000))return;
   if(force)last=now;
-  for(int k=0;k<4;k++){
-   final int i=k;
-   if(i==3&&!cache.getBoolean("showWeather",false))continue;
-   long age=now-cache.getLong("stamp"+i,0);
-   if(running[i]||(!force&&age>=0&&age<(i==3?1800000:14400000)))continue;
-   running[i]=true;
-   pool.execute(()->{
-    try{
-     if(!current(ticket))return;
-     ByteArrayOutputStream bytes=new ByteArrayOutputStream();
-     download(i==3?WEATHER:Catalog.urls[i],i==3?256000:4800000,ticket,bytes);
-     if(!current(ticket))return;
-     String html=bytes.toString("UTF-8");
-     String value=i==3?Math.round(new JSONObject(html).getJSONObject("current").getDouble("temperature_2m"))+"°":new Catalog().parse(i,html).toString();
-     if(!current(ticket))return;
-     cache.edit().putString(i==3?"temp":Catalog.sources[i],value).putLong("stamp"+i,System.currentTimeMillis()).apply();
-     changed.run();
-     if(i!=3&&!prefetch.isShutdown())prefetch.execute(()->{
-      try{
-       JSONArray entries=new JSONArray(value);
-       for(int j=0;j<Math.min(3,entries.length())&&current(ticket);j++){
-        String src=entries.getJSONObject(j).getString("image");
-        if(!valid(src))continue;
-        File existing=new File(dir,UUID.nameUUIDFromBytes(src.getBytes("UTF-8")).toString());
-        if(existing.exists()&&System.currentTimeMillis()-existing.lastModified()<=86400000L)continue;
-        WebResourceResponse response=art(URLEncoder.encode(src,"UTF-8"),ticket,true);
-        if(response.getData()!=null)response.getData().close();
-       }
-      }catch(Exception ignored){}
-     });
-    }catch(Exception ignored){}finally{synchronized(Feeds.this){
-     running[i]=false;
-     // A fast round trip through another app may have interrupted this refresh.
-     if(ticket!=downloads.generation())update(false);
-    }}
-   });
-  }
   pool.execute(()->trim(ticket));
+  long age=now-cache.getLong("stamp3",0);
+  if(!cache.getBoolean("showWeather",false)||(!force&&age>=0&&age<1800000))return;
+  running=true;
+  pool.execute(()->{
+   try{
+    ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+    download(WEATHER,256000,ticket,bytes);
+    String value=Math.round(new JSONObject(bytes.toString("UTF-8")).getJSONObject("current").getDouble("temperature_2m"))+"°";
+    if(!current(ticket))return;
+    cache.edit().putString("temp",value).putLong("stamp3",System.currentTimeMillis()).apply();
+    changed.run();
+   }catch(Exception ignored){}finally{synchronized(Feeds.this){
+    running=false;
+    if(ticket!=downloads.generation())update(false);
+   }}
+  });
  }
  // Filesystem work must never hold the monitor used by foreground refresh.
  private void trim(int ticket){
@@ -125,7 +105,7 @@ final class Feeds {
  static boolean valid(String s){
   try{URL u=new URL(s);String h=u.getHost();
    return u.getProtocol().equals("https")&&u.getUserInfo()==null&&u.getPort()==-1&&
-    (h.equals("thumbs.dfs.ivi.ru")||h.equals("static.kion.ru")||h.equals("api.start.ru")||h.endsWith(".yandex.net")||h.endsWith(".yandex.ru")||
+    (h.equals("wink.ru")||h.endsWith(".wink.ru")||h.endsWith(".wink.rt.ru")||h.equals("thumbs.dfs.ivi.ru")||h.equals("static.kion.ru")||h.equals("api.start.ru")||h.endsWith(".yandex.net")||h.endsWith(".yandex.ru")||
      h.endsWith(".kinopoisk.ru")||h.endsWith(".okko.tv")||h.endsWith(".okko.sport")||
      h.endsWith(".ivi.ru")||h.endsWith(".ytimg.com")||h.endsWith(".vkuserphoto.ru")||
      h.endsWith(".vkusercdn.ru")||h.endsWith(".vk.com")||h.endsWith(".start.ru"));
