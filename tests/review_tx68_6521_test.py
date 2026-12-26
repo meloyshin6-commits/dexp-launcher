@@ -44,10 +44,17 @@ class Layout(unittest.TestCase):
         pack_into("<III",data,56,1024,1,1024)
         data[1040:1056] = b"1234567890___MBR"
         pack_into("<QQQ",data,1024+292,32768,32768,2048)
-        layout = survey(data)["sunxi_layout"]
+        report = survey(data)
+        self.assertTrue(any("disagree" in item for item in report["issues"]))
+        layout = report["sunxi_layout"]
         self.assertEqual([c["layout"] for c in layout["mbr_copies"]],[0,0,1])
         self.assertEqual(layout["package"]["items"][0]["mbr_offsets"],[2048,18432])
         self.assertFalse(layout["package"]["items"][0]["primary_gpt_at_start"])
+        pack_into("<I",data,12,96)
+        self.assertEqual(survey(data)["sunxi_layout"]["package"]["items"][0]["mbr_offsets"],[2048,18432])
+        pack_into("<I",data,12,95)
+        self.assertEqual(survey(data)["sunxi_layout"]["package"]["status"], "unverified")
+        pack_into("<I",data,12,96)
         pack_into("<Q",data,1024+308,40960)
         self.assertEqual(survey(data)["sunxi_layout"]["package"]["status"],"invalid_item")
         self.assertEqual(survey(data[:4096])["sunxi_layout"]["package"]["items"],[])

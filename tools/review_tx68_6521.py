@@ -123,6 +123,10 @@ def survey(data):
     if not result["tables"]:
         issues.append("No validated primary GPT visible. Final layout unknown")
     result["sunxi_layout"] = sunxi_layout.inspect(data, positions, result["tables"])
+    if result["sunxi_layout"]["package"]["status"] != "parsed":
+        issues.append("Installer table not verified. MBR signatures alone do not identify selected items")
+    if len(result["sunxi_layout"]["layouts"]) > 1:
+        issues.append("Sunxi MBR candidates disagree. Installer layout unknown")
     result["android_headers"] = embedded(data, positions)
     result["issues"] = list(dict.fromkeys(issues))
     result["analysis"] = "review_required" if bases else "inconclusive"

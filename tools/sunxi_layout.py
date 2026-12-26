@@ -44,7 +44,9 @@ def package(data):
            "stride": stride, "count": count, "table_offset": offset,
            "items": [], "status": "unverified"}
     end = offset + stride*count
-    if (version != 0x300 or size != 1024 or stride != 1024 or offset != 1024
+    # The pinned 6521 v3 header reports 96 bytes within its 1024-byte block.
+    # Use the independently validated itemoffset, never size, to locate entries.
+    if (version != 0x300 or size not in (96, 1024) or stride != 1024 or offset != 1024
             or not 1 <= count <= 4096 or not end <= declared <= len(data)):
         return out
     for pos in range(offset, end, stride):
