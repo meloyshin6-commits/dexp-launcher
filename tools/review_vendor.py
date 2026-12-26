@@ -31,13 +31,13 @@ TVM_RIGHT_SCAN = 106
 # case to avoid implying that a differently named file would be selected.
 REMOTE = r"(?:Vendor_1d5a_Product_c081(?:_Version_[a-f0-9]{4})?|TVM_Remote_Keyboard)\.kl"
 MODULE = (r"(?:aic8800_(?:bsp|fdrv|btlpm)|bluetooth|8250(?:_core|_base)?|mali_kbase|r8152|ehci[-_]sunxi|"
-          r"ohci[-_]sunxi|sunxi[-_]hci|sunxi_usbc|gpio[-_]sunxi|fd650|cedar_ve)"
+          r"ohci[-_]sunxi|sunxi[-_]hci|sunxi_rfkill|sunxi_usbc|gpio[-_]sunxi|fd650|cedar_ve)"
           r"\.ko(?:\.(?:gz|xz|zst))?")
 LIB = (r"(?:libbt-aic|egl/libGLES_mali|hw/(?:gralloc|hwcomposer|audio\.primary|hdmi_cec|vulkan)\.apollo"
        r"|lib(?:Omx[Vv]dec|vdecoder|videoengine|MemAdapter|VE|cdc_base))\.so")
 PART = r"(?:(?:VENDOR|ODM|SYSTEM|SYSTEM/vendor|VENDOR/odm|vendor|odm|system|system/vendor|vendor/odm)/)?"
 KERNEL = (r"(?:(?:VENDOR_DLKM|ODM_DLKM|VENDOR_RAMDISK|vendor_dlkm|odm_dlkm|vendor_ramdisk|"
-          r"VENDOR|SYSTEM/vendor|vendor|system/vendor|ODM|odm)/)?lib/modules/(?:[A-Za-z0-9_+.-]+/){0,4}")
+          r"VENDOR|SYSTEM/vendor|vendor|system/vendor|SYSTEM|system|ODM|odm)/)?lib/modules/(?:[A-Za-z0-9_+.-]+/){0,4}")
 KINDS = {
     "stock_properties": re.compile(r"(?:(?:SYSTEM|VENDOR|SYSTEM/vendor|system|vendor|system/vendor)/)?build\.prop"),
     "media": re.compile(PART + r"(?:etc/)?" + MEDIA_NAME),
@@ -144,6 +144,30 @@ def mount_info(data):
     return {"logical": sorted(logical), "slotselect": sorted(slotted), "usb_vold": usb}
 
 
+def compare_modules(tables):
+    """Count shared requirements within a single directory, without a kernel."""
+    groups = {}
+    for path, table in tables.items():
+        groups.setdefault(path.rpartition("/")[0] or ".", []).append(table)
+    summaries = {}
+    for directory, rows in groups.items():
+        first, shared, conflicts = {}, set(), set()
+        for table in rows:
+            for name, crc in table.items():
+                if name in first:
+                    shared.add(name)
+                    if first[name] != crc:
+                        conflicts.add(name)
+                else:
+                    first[name] = crc
+        summaries[directory] = {
+            "modules_with_versions": len(rows), "distinct": len(first),
+            "shared": len(shared), "conflicts": len(conflicts),
+            "compared_to_kernel": False,
+        }
+    return summaries
+
+
 def inventory(names, read):
     """Treat each directory independently. A filename does not prove that a driver is loaded."""
     report = {"physical_target": PHYSICAL_TARGET, "usb_ready": False, "device_tested": False,
@@ -152,6 +176,7 @@ def inventory(names, read):
               "module_lists": {}, "builtin_lists": {}, "init_modules": {}, "binary_paths": [],
               "stock_properties": {}, "factory_origin_verified": False, "driver_metadata": {}}
     radios = {}
+    tables = {}
     total = 0
     remaining = DRIVER_BUDGET
     for path in sorted(names):
@@ -171,7 +196,7 @@ def inventory(names, read):
                 metadata[path] = {"status": "size_limit"}
                 continue
             remaining -= len(data)
-            metadata[path] = driver_info(path, data)
+            metadata[path] = driver_info(path, data, tables)
             continue
         data = read(path, RADIO_LIMIT if kind == "radio" else TEXT_LIMIT)
         total += len(data)
@@ -199,11 +224,53 @@ def inventory(names, read):
             # corresponding separate .ko file in the vendor module directory.
             mods = [Path(fields[0]).name for fields in lines(data)]
             report[kind][path] = [name for name in mods if re.fullmatch(MODULE, name)]
+    report["module_symbol_crcs"] = compare_modules(tables)
     report["stock_label_pair"] = property_pair(report["stock_properties"])
     for location, files in radios.items():
         warnings = []
         report["radio"][location] = dict(radio_inventory(files.get, warnings), warnings=warnings)
     return report
+
+
+def verify_diagnostics(names, read):
+    # Both 2.0 and 2.1 use this manifest format. A match only checks the
+    # supplied payload against its list, not the authenticity of either.
+    manifest = read("SHA256.txt", TEXT_LIMIT).decode("utf-8").splitlines()
+    if not manifest or not re.fullmatch(r"VARDEN 2\.[01] \| .*", manifest[0]):
+        raise ValueError("Unsupported diagnostics manifest")
+    read("Varden-Report.txt", TEXT_LIMIT)  # Require a regular file with a valid ZIP CRC.
+    counts = {"copy": 0, "filtered": 0, "hash only": 0, "unavailable": 0, "size limit": 0}
+    seen, payload = set(), set()
+    remaining = 20 << 20
+    for line in manifest[1:]:
+        parts = line.split(" | ")
+        if len(parts) not in (2, 3):
+            raise ValueError("Invalid diagnostics row")
+        path, kind = parts[:2]
+        if (kind not in counts or path in seen or not re.fullmatch(r"[A-Za-z0-9._+/-]+", path)
+                or path.split("/")[0] not in {"system", "vendor", "odm", "vendor_dlkm"}
+                or any(p in ("", ".", "..") for p in path.split("/"))):
+            raise ValueError("Unexpected diagnostics entry")
+        seen.add(path)
+        counts[kind] += 1
+        if kind in ("size limit", "unavailable"):
+            if len(parts) != 2:
+                raise ValueError("Unexpected diagnostics status")
+            continue
+        if len(parts) != 3 or not re.fullmatch("[0-9a-f]{64}", parts[2]):
+            raise ValueError("Invalid diagnostics digest")
+        if kind == "hash only":
+            continue
+        if path not in names:
+            raise ValueError("Missing diagnostics copy")
+        data = read(path, remaining)
+        if not data or sha256(data).hexdigest() != parts[2]:
+            raise ValueError("Invalid diagnostics copy or SHA-256 mismatch")
+        remaining -= len(data)
+        payload.add(path)
+    if payload != names - {"SHA256.txt", "Varden-Report.txt"}:
+        raise ValueError("Unlisted diagnostics copy")
+    return {"verified_copies": len(payload), "entries": counts}
 
 
 def from_zip(z):
@@ -222,8 +289,16 @@ def from_zip(z):
                 Path(path).name not in ("modules.load", "modules.builtin")):
             raise ValueError("Invalid vendor metadata: " + path)
         return z.read(info)
-    return inventory({p for p in names if not KINDS["binary_paths"].fullmatch(p)
-                      or (regular(z.getinfo(p)) and z.getinfo(p).file_size)}, read)
+    checks = None
+    if "Varden-Report.txt" in names:
+        if "SHA256.txt" not in names:
+            raise ValueError("Missing diagnostics manifest")
+        checks = verify_diagnostics(names, read)
+    result = inventory({p for p in names if not KINDS["binary_paths"].fullmatch(p)
+                        or (regular(z.getinfo(p)) and z.getinfo(p).file_size)}, read)
+    if checks is not None:
+        result["diagnostics_integrity"] = checks
+    return result
 
 
 def read_selected(source, limit):

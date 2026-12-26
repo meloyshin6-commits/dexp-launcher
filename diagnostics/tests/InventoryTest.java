@@ -32,8 +32,12 @@ public final class InventoryTest {
   write(root,"vendor/etc/media_codecs.xml","<MediaCodecs/>");
   write(root,"data/accounts.xml","SECRET");
   write(root,"vendor/lib/modules/aic8800_bsp.ko","vermagic=wrong");
+  write(root,"vendor/lib/modules/sunxi_rfkill.ko","radio dependency");
+  write(root,"vendor/lib/modules/unrelated.ko","SECRET");
+  check(Probe.radio("sunxi_rfkill")&&!Probe.radio("unrelated"));
   Inventory inv=new Inventory(root.toFile());inv.scan();
-  check(inv.files.size()==6&&inv.releases.isEmpty());
+  check(inv.files.containsKey("vendor/lib/modules/sunxi_rfkill.ko"));
+  check(inv.files.size()==7&&inv.releases.isEmpty());
   check(inv.labels.contains("remote")&&inv.labels.contains("btlib"));
   check(!inv.files.containsKey("vendor/lib/libbt-aic.so"));
   check(new String(inv.files.get("system/build.prop"),UTF_8).equals("ro.build.display.id=TEST\n"));

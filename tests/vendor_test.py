@@ -1,7 +1,7 @@
 """Small vendor configuration excerpts. No Android calls or image construction."""
 import sys
 from hashlib import sha256
-from struct import pack_into
+from struct import pack, pack_into
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -36,19 +36,23 @@ vendor_dlkm /vendor_dlkm ext4 ro wait,logical,slotselect,first_stage_mount
 """
 
 
-def example_elf(metadata=None, wide=True):
-    """An ELF header and, for .ko tests, only string and module info sections."""
+def example_elf(metadata=None, wide=True, versions=None):
+    """An ELF header and minimal sections for module metadata."""
     head, size, arch = (64, 64, 183) if wide else (52, 40, 40)
-    buf = bytearray(head + 3 * size)
+    count = 3 if versions is None else 4
+    buf = bytearray(head + count * size)
     buf[:7] = b"\x7fELF" + bytes([2 if wide else 1, 1, 1])
     pack_into("<HHI", buf, 16, 3 if metadata is None else 1, arch, 1)
     pack_into("<H", buf, 52 if wide else 40, head)
     if metadata is None:
         return bytes(buf)
     pack_into("<Q" if wide else "<I", buf, 40 if wide else 32, head)
-    pack_into("<HHH", buf, 58 if wide else 46, size, 3, 1)
-    names = b"\0.shstrtab\0.modinfo\0"
-    for i, (name, kind, section) in enumerate([(1, 3, names), (11, 1, metadata)], 1):
+    pack_into("<HHH", buf, 58 if wide else 46, size, count, 1)
+    names = b"\0.shstrtab\0.modinfo\0__versions\0"
+    sections = [(1, 3, names), (11, 1, metadata)]
+    if versions is not None:
+        sections.append((names.index(b"__versions"), 1, versions))
+    for i, (name, kind, section) in enumerate(sections, 1):
         start = head + i * size
         pack_into("<II", buf, start, name, kind)
         pack_into("<QQ" if wide else "<II", buf, start + (24 if wide else 16), len(buf), len(section))
@@ -68,6 +72,55 @@ class TestVendor(unittest.TestCase):
             for name, content in files.items():
                 z.writestr(name, content)
         return vendor.inspect(path)
+
+    def test_diagnostics_copy_and_filtered_hashes_only(self):
+        header = b"VARDEN 2.0 | Files read locally.\n"
+        xml, cfg = "vendor/etc/media_codecs.xml", "vendor/etc/hwinfo.conf"
+        digest = sha256(MEDIA).hexdigest()
+        row = f"{xml} | copy | {digest}\n{cfg} | filtered | {sha256(b'filtered').hexdigest()}\n"
+        row += f"vendor/lib/egl/libGLES_mali.so | hash only | {digest}\n"
+        row += "vendor/lib/modules/other.ko | unavailable\n"
+        files = {"Varden-Report.txt": b"report", "SHA256.txt": header + row.encode(),
+                 xml: MEDIA, cfg: b"filtered"}
+        result = self.run_zip(files)
+        check = result["diagnostics_integrity"]
+        self.assertEqual(check["verified_copies"], 2)
+        self.assertEqual(check["entries"]["hash only"], 1)
+        self.assertFalse(result["factory_origin_verified"])
+        for patch_files in ({cfg: b"changed"}, {xml: b"changed"},
+                            {"vendor/lib/egl/libGLES_mali.so": MEDIA}, {"extra": b"other"},
+                            {"SHA256.txt": header + (row * 2).encode()},
+                            {"SHA256.txt": header + row.replace(cfg, "../path").encode()}):
+            with self.assertRaises(ValueError):
+                self.run_zip({**files, **patch_files})
+        for missing in (cfg, "SHA256.txt"):
+            with self.assertRaises(ValueError):
+                self.run_zip({p: data for p, data in files.items() if p != missing})
+
+    def test_symbol_versions_are_local_to_each_module_directory(self):
+        def module(crc, other=b""):
+            return example_elf(b"vermagic=5.4.125+ SMP modversions aarch64\0",
+                               versions=pack("<Q56s", crc, b"module_layout") + other)
+        path = "vendor/lib/modules/"
+        for crc in (9, 10):
+            result = self.run_zip({
+                path+"aic8800_bsp.ko": module(9, pack("<Q56s", 8, b"other")),
+                path+"sunxi_rfkill.ko": module(crc),
+                path+"r8152.ko": module(crc, b"broken"),
+                "system/lib/modules/r8152.ko": module(11),
+                path+"modules.load": b"sunxi_rfkill.ko\n",
+            })
+            self.assertEqual(result["module_lists"][path+"modules.load"], ["sunxi_rfkill.ko"])
+            self.assertEqual(result["module_symbol_crcs"][path[:-1]],
+                             dict(modules_with_versions=2, shared=1, distinct=2,
+                                  conflicts=int(crc != 9), compared_to_kernel=False))
+            self.assertEqual(result["driver_metadata"][path+"r8152.ko"]["symbol_crc_status"],
+                             "unsupported_or_invalid")
+            self.assertEqual(result["module_symbol_crcs"]["system/lib/modules"]["shared"], 0)
+        duplicate = pack("<Q56s", 7, b"duplicate") * 2
+        for section in (duplicate, b"X"*64, pack("<Q56s", 1 << 40, b"name")):
+            with self.assertRaises(ValueError):
+                stock.symbol_crcs(section)
 
     def test_codec_limits_not_guarantees(self):
         r = self.run_zip({"VENDOR/etc/media_codecs.xml": MEDIA,

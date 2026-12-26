@@ -1,7 +1,7 @@
 """Compare copied build properties and driver metadata to one DZ-432. No loading."""
 from hashlib import sha256
 import re
-from struct import unpack_from
+from struct import iter_unpack, unpack_from
 
 from review_dz432 import PHYSICAL_TARGET
 
@@ -98,7 +98,7 @@ def _elf(data, is_module):
     if unpack_from("<H", data, 52 if wide else 40)[0] != header:
         raise ValueError("bad size")
     if not is_module:
-        return wide, None
+        return wide, None, None
     offset, = unpack_from("<Q" if wide else "<I", data, 40 if wide else 32)
     size, count, index = unpack_from("<HHH", data, 58 if wide else 46)
     if not (size == stride and 0 < index < count <= 8192 and header <= offset
@@ -115,6 +115,7 @@ def _elf(data, is_module):
 
     names = section(index, 3)
     found = None
+    versions = None
     for i in range(1, count):
         name, = unpack_from("<I", data, offset + i * stride)
         if name >= len(names):
@@ -123,18 +124,37 @@ def _elf(data, is_module):
             if found is not None:
                 raise ValueError("multiple module metadata sections")
             found = section(i, 1)
+        if wide and names.startswith(b"__versions\0", name):
+            if versions is not None:
+                raise ValueError("multiple module version sections")
+            versions = section(i, 1)
     if not found or not found.endswith(b"\0"):
         raise ValueError("missing module metadata")
-    return wide, found
+    return wide, found, versions
 
 
-def driver_info(path, data):
+def symbol_crcs(data):
+    # Linux 5.4, AArch64, basic modversion_info (unsigned long + char[56]).
+    # Do not interpret other layouts or guess from strings in the executable.
+    if not data or len(data) % 64:
+        raise ValueError("invalid symbol version section")
+    table = {}
+    for crc, field in iter_unpack("<Q56s", data):
+        name, end, _ = field.partition(b"\0")
+        if (not end or not re.fullmatch(rb"[A-Za-z0-9_.]+", name)
+                or name in table or crc > 0xffffffff):
+            raise ValueError("invalid symbol version entry")
+        table[name] = crc
+    return table
+
+
+def driver_info(path, data, tables=None):
     """Report evidence about this particular file. Never certify an ABI match."""
     is_module = path.endswith(".ko")
     result = {"sha256": sha256(data).hexdigest(), "status": "unreadable_or_unsupported",
               "compatibility_verified": False}
     try:
-        wide, section = _elf(data, is_module)
+        wide, section, versions = _elf(data, is_module)
         result["architecture"] = "aarch64" if wide else "arm"
         if not is_module:
             result["status"] = "elf_header_only"
@@ -172,6 +192,15 @@ def driver_info(path, data):
             # A wildcard vendor or product does not confirm a specific chip.
             result["declared_sdio_ids"] = sorted(ids)
             result["observed_id"] = "listed" if SDIO_MODULES[expected] in ids else "not_explicit"
+        if versions is not None and result["modversions"]:
+            try:
+                table = symbol_crcs(versions)
+            except ValueError:
+                result["symbol_crc_status"] = "unsupported_or_invalid"
+            else:
+                result["symbol_crc_entries"] = len(table)
+                if tables is not None:
+                    tables[path] = table
     except ValueError:
         pass
     return result

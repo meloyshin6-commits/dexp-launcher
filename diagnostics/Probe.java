@@ -62,6 +62,7 @@ final class Probe {
   return "";
  }
  static boolean radio(String name){
+  if("sunxi_rfkill".equals(name))return true;
   return name.toLowerCase(Locale.ROOT).matches(".*(wifi|wlan|bluetooth|btusb|btrtl|btmt|bthci|hci_uart|rtl[0-9]|8[1278][0-9]{2}|uwe[0-9]|ssv[0-9]|sprdwl|aic[0-9]|xradio|dhd|brcm|bcm[0-9]|aw8[0-9]|atbm|ap6[0-9]|mt76|mt79).*");
  }
  static String loadedModules(){

@@ -9,7 +9,7 @@ import java.util.zip.*;
 import static studio.varden.diagnostics.Probe.*;
 
 final class Inventory {
- static final String[] MOD={"aic8800_bsp","aic8800_fdrv","aic8800_btlpm","bluetooth","mali_kbase","r8152","sunxi-hci","gpio-sunxi","ehci-sunxi","ohci-sunxi","fd650"};
+ static final String[] MOD={"aic8800_bsp","aic8800_fdrv","aic8800_btlpm","sunxi_rfkill","bluetooth","mali_kbase","r8152","sunxi-hci","gpio-sunxi","ehci-sunxi","ohci-sunxi","fd650"};
  static final String[] LIB={"libbt-aic.so","egl/libGLES_mali.so","hw/hwcomposer.apollo.so","hw/gralloc.apollo.so","hw/audio.primary.apollo.so","libOmxVdec.so","libvdecoder.so","libvideoengine.so"};
  static final String[] RADIO_DIRS={"vendor/etc/firmware/","vendor/firmware/","system/etc/firmware/"};
  static final String[] MEDIA={"media_codecs.xml","media_codecs_performance.xml","media_codecs_allwinner_video.xml"};
