@@ -4,8 +4,8 @@
     "sha256": "e15705a3b7a7dc217280975a9202a47603aa29eaf595fda9d2a6c17d26e24a9e",
     "bytes": 1088461020
   },
-  "source_job": "https://github.com/meloyshin6-commits/dexp-launcher/actions/runs/51972210728/job/160689454974",
-  "source_commit": "ca5821b703863f48d255818eb5b6753e25373226",
+  "source_job": "https://github.com/meloyshin6-commits/dexp-launcher/actions/runs/51973394180/job/160693191764",
+  "source_commit": "07ee67c96fdd2ae2c5959092c179db97076b7356",
   "host_dtc": "1.7.2",
   "target": "JH-H618-DZ-432-B4-V1.0",
   "board_revision": "unverified",
@@ -14,7 +14,7 @@
   "installation_allowed": false,
   "image_bytes": 1914827776,
   "image_sha256": "52febf5e836dd63d165847c321144b48e64577e23037c9dd6e3b75ba5138b18b",
-  "scope": "embedded uncompressed FDT and primary GPT candidates only",
+  "scope": "embedded uncompressed FDT, primary GPT and Sunxi layout candidates only",
   "trees": [
     {
       "sha256": "e737fad332eaefe20b9a37c0f50f1e3bc8ca8d88f18fa1e5eaaec6929c62ff21",
@@ -267,6 +267,143 @@
     "Declared disk smaller than observed /data. Check final layout"
   ],
   "overlays_applied": false,
+  "sunxi_layout": {
+    "package": {
+      "version": 768,
+      "header_size": 96,
+      "declared_bytes": 1914827776,
+      "stride": 1024,
+      "count": 45,
+      "table_offset": 1024,
+      "items": [
+        {
+          "kind": "GPT",
+          "offset": 3720192,
+          "file_bytes": 8192,
+          "stored_bytes": 8192,
+          "mbr_offsets": [],
+          "primary_gpt_at_start": true
+        },
+        {
+          "kind": "MBR",
+          "offset": 3728384,
+          "file_bytes": 65536,
+          "stored_bytes": 65536,
+          "mbr_offsets": [
+            3728384,
+            3744768,
+            3761152,
+            3777536
+          ],
+          "primary_gpt_at_start": false
+        }
+      ],
+      "status": "parsed"
+    },
+    "mbr_copies": [
+      {
+        "version": 512,
+        "copies_field": 4,
+        "index_field": 0,
+        "crc32_ok": true,
+        "offset": 3728384,
+        "sha256": "d310066ccf2f7e5606f1ccd6733e07a10418e41c20f738d4031474134ee173b7",
+        "layout": 0
+      },
+      {
+        "version": 512,
+        "copies_field": 4,
+        "index_field": 1,
+        "crc32_ok": true,
+        "offset": 3744768,
+        "sha256": "99e12fb33ec4fed50245fb78a04018a4b9e429e3704fc662bcf33c0a8ae254a0",
+        "layout": 0
+      },
+      {
+        "version": 512,
+        "copies_field": 4,
+        "index_field": 2,
+        "crc32_ok": true,
+        "offset": 3761152,
+        "sha256": "a9fbb0c83aad0f851691c16f743a5ed9da6fd2245fad1005f2094449e40e5ba6",
+        "layout": 0
+      },
+      {
+        "version": 512,
+        "copies_field": 4,
+        "index_field": 3,
+        "crc32_ok": true,
+        "offset": 3777536,
+        "sha256": "f42c5117bb24107a0ede1bd6face00371403b8b2b53f131d0b4a0ff4093beec6",
+        "layout": 0
+      }
+    ],
+    "layouts": [
+      {
+        "bytes_by_name": {
+          "bootloader_a": 33554432,
+          "bootloader_b": 33554432,
+          "env_a": 262144,
+          "env_b": 262144,
+          "boot_a": 67108864,
+          "boot_b": 67108864,
+          "vendor_boot_a": 33554432,
+          "vendor_boot_b": 33554432,
+          "super": 3221225472,
+          "misc": 16777216,
+          "vbmeta_a": 131072,
+          "vbmeta_b": 131072,
+          "vbmeta_system_a": 65536,
+          "vbmeta_system_b": 65536,
+          "vbmeta_vendor_a": 65536,
+          "vbmeta_vendor_b": 65536,
+          "frp": 524288,
+          "empty": 15728640,
+          "metadata": 16777216,
+          "private": 16777216,
+          "dtbo_a": 2097152,
+          "dtbo_b": 2097152,
+          "media_data": 16777216,
+          "Reserve0": 16777216,
+          "UDISK": 0
+        },
+        "starts_lba": {
+          "bootloader_a": 32768,
+          "bootloader_b": 98304,
+          "env_a": 163840,
+          "env_b": 164352,
+          "boot_a": 164864,
+          "boot_b": 295936,
+          "vendor_boot_a": 427008,
+          "vendor_boot_b": 492544,
+          "super": 558080,
+          "misc": 6849536,
+          "vbmeta_a": 6882304,
+          "vbmeta_b": 6882560,
+          "vbmeta_system_a": 6882816,
+          "vbmeta_system_b": 6882944,
+          "vbmeta_vendor_a": 6883072,
+          "vbmeta_vendor_b": 6883200,
+          "frp": 6883328,
+          "empty": 6884352,
+          "metadata": 6915072,
+          "private": 6947840,
+          "dtbo_a": 6980608,
+          "dtbo_b": 6984704,
+          "media_data": 6988800,
+          "Reserve0": 7021568,
+          "UDISK": 7054336
+        },
+        "observed_names_present": true,
+        "matching_gpt_offsets_except_last_size": [
+          3720192
+        ]
+      }
+    ],
+    "actual_media_bytes": null,
+    "runtime_resize_verified": false,
+    "installation_allowed": false
+  },
   "android_headers": {
     "vendor_boot": [
       {
