@@ -41,9 +41,27 @@ clean_lab(){
   timeout 6 adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME || true
   timeout 6 adb logcat -d -t 800 | grep -Ei 'AndroidRuntime|studio.varden.setup|VardenLab|VardenAvTest' | tail -22 || true
  fi
- tail -12 "$d/emu.log"
- kill "$emu" 2>/dev/null || true
- rm -rf "$d"
+ tail -12 "$d/emu.log" || true
+ # The emulator still writes lock files during shutdown. Reap our own child
+ # before removing its private AVD directory. Never turn a test failure green.
+ if kill -0 "$emu" 2>/dev/null; then
+  timeout 8 adb emu kill >/dev/null 2>&1 || kill -TERM "$emu" 2>/dev/null || true
+  local attempt
+  for attempt in {1..40}; do
+   if ! kill -0 "$emu" 2>/dev/null; then break; fi
+   sleep 0.5
+  done
+  if kill -0 "$emu" 2>/dev/null; then
+   echo "Emulator did not exit gracefully"
+   kill -KILL "$emu" 2>/dev/null || true
+   if (( code == 0 )); then code=1; fi
+  fi
+ fi
+ wait "$emu" 2>/dev/null || true
+ if ! rm -rf -- "$d"; then
+  if (( code == 0 )); then code=1; fi
+ fi
+ return "$code"
 }
 trap clean_lab EXIT
 B=$ANDROID_HOME/build-tools/35.0.0

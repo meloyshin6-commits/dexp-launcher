@@ -1,0 +1,519 @@
+{
+  "archive": {
+    "name": "sbx_tanix_tx68_6521_atv_12_17.zip",
+    "sha256": "e15705a3b7a7dc217280975a9202a47603aa29eaf595fda9d2a6c17d26e24a9e",
+    "bytes": 1088461020
+  },
+  "source_job": "https://github.com/meloyshin6-commits/dexp-launcher/actions/runs/51971176880/job/160686218051",
+  "source_commit": "13c8b3dc84c11afd833356fa7cb9f83bfce1ae36",
+  "host_dtc": "1.7.2",
+  "target": "JH-H618-DZ-432-B4-V1.0",
+  "board_revision": "unverified",
+  "device_tested": false,
+  "usb_ready": false,
+  "installation_allowed": false,
+  "image_bytes": 1914827776,
+  "image_sha256": "52febf5e836dd63d165847c321144b48e64577e23037c9dd6e3b75ba5138b18b",
+  "scope": "embedded uncompressed FDT and primary GPT candidates only",
+  "trees": [
+    {
+      "sha256": "e737fad332eaefe20b9a37c0f50f1e3bc8ca8d88f18fa1e5eaaec6929c62ff21",
+      "overlay": false,
+      "pmic": [
+        "x-powers,axp1530"
+      ],
+      "same_dt_strings_only": true,
+      "offset": 99328,
+      "storage_usb": {
+        "sdmmc@4022000": [
+          "disabled"
+        ],
+        "sdmmc@4020000": [
+          "okay"
+        ],
+        "sdmmc@4021000": [
+          "okay"
+        ],
+        "usbc0@0": [
+          "okay"
+        ],
+        "ehci0-controller@5101000": [
+          "okay"
+        ],
+        "ohci0-controller@5101400": [
+          "okay"
+        ],
+        "ehci1-controller@5200000": [
+          "okay"
+        ],
+        "ohci1-controller@5200400": [
+          "okay"
+        ],
+        "ehci2-controller@5310000": [
+          "okay"
+        ],
+        "ohci2-controller@5310400": [
+          "okay"
+        ],
+        "ehci3-controller@5311000": [
+          "okay"
+        ],
+        "ohci3-controller@5311400": [
+          "okay"
+        ],
+        "hdmi@6000000": [
+          "okay"
+        ],
+        "uboot_hdmi@6000000": [
+          "unspecified"
+        ]
+      }
+    },
+    {
+      "sha256": "60ef526002bfe1afc8df7d42bf9a4e7287e639b0bb6102815a99ef0e29a0c131",
+      "overlay": false,
+      "pmic": [
+        "x-powers,axp1530"
+      ],
+      "same_dt_strings_only": true,
+      "offset": 1187140,
+      "storage_usb": {
+        "hdmi@06000000": [
+          "okay"
+        ]
+      }
+    },
+    {
+      "sha256": "60ef526002bfe1afc8df7d42bf9a4e7287e639b0bb6102815a99ef0e29a0c131",
+      "overlay": false,
+      "pmic": [
+        "x-powers,axp1530"
+      ],
+      "same_dt_strings_only": true,
+      "offset": 2150724,
+      "storage_usb": {
+        "hdmi@06000000": [
+          "okay"
+        ]
+      }
+    },
+    {
+      "sha256": "05f3ce2060296532fad8fd714769f0024532267e7aefc2f2bbfcf8a40083a1ef",
+      "overlay": true,
+      "pmic": [
+        "x-powers,axp806"
+      ],
+      "same_dt_strings_only": false,
+      "offset": 2281472,
+      "storage_usb": {}
+    },
+    {
+      "sha256": "e737fad332eaefe20b9a37c0f50f1e3bc8ca8d88f18fa1e5eaaec6929c62ff21",
+      "overlay": false,
+      "pmic": [
+        "x-powers,axp1530"
+      ],
+      "same_dt_strings_only": true,
+      "offset": 2476032,
+      "storage_usb": {
+        "sdmmc@4022000": [
+          "disabled"
+        ],
+        "sdmmc@4020000": [
+          "okay"
+        ],
+        "sdmmc@4021000": [
+          "okay"
+        ],
+        "usbc0@0": [
+          "okay"
+        ],
+        "ehci0-controller@5101000": [
+          "okay"
+        ],
+        "ohci0-controller@5101400": [
+          "okay"
+        ],
+        "ehci1-controller@5200000": [
+          "okay"
+        ],
+        "ohci1-controller@5200400": [
+          "okay"
+        ],
+        "ehci2-controller@5310000": [
+          "okay"
+        ],
+        "ohci2-controller@5310400": [
+          "okay"
+        ],
+        "ehci3-controller@5311000": [
+          "okay"
+        ],
+        "ohci3-controller@5311400": [
+          "okay"
+        ],
+        "hdmi@6000000": [
+          "okay"
+        ],
+        "uboot_hdmi@6000000": [
+          "unspecified"
+        ]
+      }
+    },
+    {
+      "sha256": "e737fad332eaefe20b9a37c0f50f1e3bc8ca8d88f18fa1e5eaaec6929c62ff21",
+      "overlay": false,
+      "pmic": [
+        "x-powers,axp1530"
+      ],
+      "same_dt_strings_only": true,
+      "offset": 91181056,
+      "storage_usb": {
+        "sdmmc@4022000": [
+          "disabled"
+        ],
+        "sdmmc@4020000": [
+          "okay"
+        ],
+        "sdmmc@4021000": [
+          "okay"
+        ],
+        "usbc0@0": [
+          "okay"
+        ],
+        "ehci0-controller@5101000": [
+          "okay"
+        ],
+        "ohci0-controller@5101400": [
+          "okay"
+        ],
+        "ehci1-controller@5200000": [
+          "okay"
+        ],
+        "ohci1-controller@5200400": [
+          "okay"
+        ],
+        "ehci2-controller@5310000": [
+          "okay"
+        ],
+        "ohci2-controller@5310400": [
+          "okay"
+        ],
+        "ehci3-controller@5311000": [
+          "okay"
+        ],
+        "ohci3-controller@5311400": [
+          "okay"
+        ],
+        "hdmi@6000000": [
+          "okay"
+        ],
+        "uboot_hdmi@6000000": [
+          "unspecified"
+        ]
+      }
+    },
+    {
+      "sha256": "05f3ce2060296532fad8fd714769f0024532267e7aefc2f2bbfcf8a40083a1ef",
+      "overlay": true,
+      "pmic": [
+        "x-powers,axp806"
+      ],
+      "same_dt_strings_only": false,
+      "offset": 1912729664,
+      "storage_usb": {}
+    }
+  ],
+  "tables": [
+    {
+      "bytes_by_name": {
+        "bootloader_a": 33554432,
+        "bootloader_b": 33554432,
+        "env_a": 262144,
+        "env_b": 262144,
+        "boot_a": 67108864,
+        "boot_b": 67108864,
+        "vendor_boot_a": 33554432,
+        "vendor_boot_b": 33554432,
+        "super": 3221225472,
+        "misc": 16777216,
+        "vbmeta_a": 131072,
+        "vbmeta_b": 131072,
+        "vbmeta_system_a": 65536,
+        "vbmeta_system_b": 65536,
+        "vbmeta_vendor_a": 65536,
+        "vbmeta_vendor_b": 65536,
+        "frp": 524288,
+        "empty": 15728640,
+        "metadata": 16777216,
+        "private": 16777216,
+        "dtbo_a": 2097152,
+        "dtbo_b": 2097152,
+        "media_data": 16777216,
+        "Reserve0": 16777216,
+        "UDISK": 4185374208
+      },
+      "primary_crc_ok": true,
+      "backup_checked": false,
+      "declared_disk_bytes": 7818182656,
+      "offset": 3720192
+    }
+  ],
+  "issues": [
+    "Overlay changes power controller binding. Check actual overlay selection",
+    "overlays[0] /fragment@1/__overlay__/pmu names x-powers,axp806. Check against photographed AXP313A and effective tree",
+    "overlays[1] /fragment@1/__overlay__/pmu names x-powers,axp806. Check against photographed AXP313A and effective tree",
+    "eMMC controller disabled in base DTB. Check effective tree",
+    "Declared disk smaller than observed /data. Check final layout"
+  ],
+  "overlays_applied": false,
+  "analysis": "review_required",
+  "unverified_android_labels": {
+    "ro.system.build.version.sdk": [
+      "31"
+    ],
+    "ro.build.version.sdk": [
+      "31"
+    ],
+    "ro.system.build.version.release": [
+      "12"
+    ],
+    "ro.build.version.release": [
+      "12"
+    ]
+  },
+  "scenario": {
+    "selection": "pinned experiment only",
+    "bootloader_selection_known": false,
+    "changes": {
+      "power_nodes": {
+        "/soc@3000000/twi@7081400/pmu": {
+          "before": {
+            "compatible": [
+              "x-powers,axp1530"
+            ],
+            "axp313a_evidence": "possible_bsp_name",
+            "status": [
+              "unspecified"
+            ],
+            "reg": 54
+          },
+          "after": {
+            "compatible": [
+              "x-powers,axp806"
+            ],
+            "axp313a_evidence": "other",
+            "status": [
+              "unspecified"
+            ],
+            "reg": 54
+          }
+        }
+      },
+      "cpu_supplies": {
+        "/cpus/cpu@0": {
+          "before": [
+            "axp1530-dcdc2"
+          ],
+          "after": [
+            "axp806-dcdca"
+          ]
+        }
+      }
+    },
+    "after_sha256": "64d566d81ac5576d91fa1d5e1d91bfd82110dbb443ee4553171856af1b73f6e1",
+    "pmic": [
+      "x-powers,axp806"
+    ],
+    "cpu_supplies": {
+      "/cpus/cpu@0": [
+        "axp806-dcdca"
+      ]
+    },
+    "controllers": {
+      "/soc@3000000/sdmmc@4022000": {
+        "status": [
+          "disabled"
+        ],
+        "bus-width": 8
+      },
+      "/soc@3000000/sdmmc@4020000": {
+        "status": [
+          "okay"
+        ],
+        "bus-width": 4
+      },
+      "/soc@3000000/sdmmc@4021000": {
+        "status": [
+          "okay"
+        ],
+        "bus-width": 4
+      },
+      "/soc@3000000/usbc0@0": {
+        "status": [
+          "okay"
+        ],
+        "usb_port_type": 1
+      },
+      "/soc@3000000/ehci0-controller@5101000": {
+        "status": [
+          "okay"
+        ],
+        "vbus_gpio": {
+          "pin": "PH8",
+          "flags": 0,
+          "active_low": false
+        },
+        "enable_active_high": true
+      },
+      "/soc@3000000/ohci0-controller@5101400": {
+        "status": [
+          "okay"
+        ],
+        "vbus_gpio": {
+          "pin": "PH8",
+          "flags": 0,
+          "active_low": false
+        },
+        "enable_active_high": true
+      },
+      "/soc@3000000/ehci1-controller@5200000": {
+        "status": [
+          "okay"
+        ],
+        "vbus_gpio": {
+          "pin": "PH8",
+          "flags": 0,
+          "active_low": false
+        },
+        "enable_active_high": true
+      },
+      "/soc@3000000/ohci1-controller@5200400": {
+        "status": [
+          "okay"
+        ],
+        "vbus_gpio": {
+          "pin": "PH8",
+          "flags": 0,
+          "active_low": false
+        },
+        "enable_active_high": true
+      },
+      "/soc@3000000/ehci2-controller@5310000": {
+        "status": [
+          "okay"
+        ],
+        "vbus_gpio": {
+          "pin": "PH8",
+          "flags": 0,
+          "active_low": false
+        },
+        "enable_active_high": true
+      },
+      "/soc@3000000/ohci2-controller@5310400": {
+        "status": [
+          "okay"
+        ],
+        "vbus_gpio": {
+          "pin": "PH8",
+          "flags": 0,
+          "active_low": false
+        },
+        "enable_active_high": true
+      },
+      "/soc@3000000/ehci3-controller@5311000": {
+        "status": [
+          "okay"
+        ],
+        "vbus_gpio": {
+          "pin": "PH8",
+          "flags": 0,
+          "active_low": false
+        },
+        "enable_active_high": true
+      },
+      "/soc@3000000/ohci3-controller@5311400": {
+        "status": [
+          "okay"
+        ],
+        "vbus_gpio": {
+          "pin": "PH8",
+          "flags": 0,
+          "active_low": false
+        },
+        "enable_active_high": true
+      },
+      "/soc@3000000/hdmi@6000000": {
+        "status": [
+          "okay"
+        ],
+        "hdmi_cec_support": 0
+      },
+      "/uboot_hdmi@6000000": {
+        "status": [
+          "unspecified"
+        ]
+      }
+    },
+    "signals": {
+      "cd-gpios": [
+        {
+          "node": "/soc@3000000/sdmmc@4020000",
+          "gpio": {
+            "pin": "PI16",
+            "flags": 17,
+            "active_low": true
+          }
+        }
+      ],
+      "wlan_regon": [
+        {
+          "node": "/soc@3000000/rfkill/wlan",
+          "gpio": {
+            "pin": "PG18",
+            "flags": 0,
+            "active_low": false
+          }
+        }
+      ],
+      "wlan_hostwake": [
+        {
+          "node": "/soc@3000000/rfkill/wlan",
+          "gpio": {
+            "pin": "PG15",
+            "flags": 0,
+            "active_low": false
+          }
+        }
+      ],
+      "bt_rst_n": [
+        {
+          "node": "/soc@3000000/rfkill/bt",
+          "gpio": null
+        }
+      ],
+      "bt_hostwake": [
+        {
+          "node": "/soc@3000000/btlpm",
+          "gpio": {
+            "pin": "PG16",
+            "flags": 0,
+            "active_low": false
+          }
+        }
+      ],
+      "bt_wake": [
+        {
+          "node": "/soc@3000000/btlpm",
+          "gpio": {
+            "pin": "PG17",
+            "flags": 0,
+            "active_low": false
+          }
+        }
+      ]
+    },
+    "usb_ready": false,
+    "device_tested": false
+  }
+}
