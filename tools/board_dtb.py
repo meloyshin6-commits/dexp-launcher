@@ -142,6 +142,14 @@ def describe(blob):
             if key in p:
                 out["signals"].setdefault(key, []).append({"node": path, "gpio": gpio(p[key])})
         types = strings(p.get("compatible"))
+        if "oranth,fd650" in types:
+            # Report this tree's wiring only. Legacy seven-cell GPIO tuples use
+            # a different format, so leave them unresolved like missing pins.
+            out.setdefault("fd650", {})[path] = {
+                "status": strings(p.get("status")) or ["unspecified"],
+                "clk": gpio(p.get("fd650_gpio_clk", b"")),
+                "dat": gpio(p.get("fd650_gpio_dat", b"")),
+            }
         if not any(s.startswith(("allwinner,sunxi-mmc", "allwinner,sunxi-ehci",
                                  "allwinner,sunxi-ohci", "allwinner,sunxi-otg-manager",
                                  "allwinner,sunxi-hdmi")) for s in types):

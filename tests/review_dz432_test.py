@@ -19,7 +19,7 @@ def cells(*values):
     return pack(">" + "I" * len(values), *values)
 
 
-def fdt(overlay=False, controller=7, handle=7):
+def fdt(overlay=False, controller=7, handle=7, panel=None):
     names, data = bytearray(), bytearray()
 
     def node(name):
@@ -64,6 +64,11 @@ def fdt(overlay=False, controller=7, handle=7):
         prop("cd-gpios", cells(handle, 8, 16, 17))
         prop("status", b"disabled\0")
         data.extend(cells(2))
+        if panel is not None:
+            node("display")
+            for key, value in panel.items():
+                prop(key, value)
+            data.extend(cells(2))
     data.extend(cells(2, 9))
     size = 56 + len(data) + len(names)
     return cells(0xd00dfeed, size, 56, 56+len(data), 40, 17, 16, 0, len(names), len(data)) + bytes(16) + data + names
@@ -112,6 +117,30 @@ class BoardFiles(unittest.TestCase):
         self.assertIsNone(dt.trees(fdt(handle=77))[0]["signals"]["cd-gpios"][0]["gpio"])
         with self.assertRaisesRegex(ValueError, "phandle"):
             dt.trees(fdt(controller=12))
+
+    def test_fd650_binding_keeps_wiring_local_to_each_tree(self):
+        panel = {"compatible": b"oranth,fd650\0", "status": b"okay\0",
+                 "fd650_gpio_clk": cells(7, 8, 11, 0), "fd650_gpio_dat": cells(7, 8, 12, 0)}
+        first, second = dt.vendor_trees(BytesIO(vendor(fdt(panel=panel) + fdt())))
+        found = first["fd650"]["/display"]
+        self.assertEqual(found["status"], ["okay"])
+        self.assertEqual(found["clk"]["pin"], "PI11")
+        self.assertEqual(found["dat"]["pin"], "PI12")
+        self.assertFalse(second.get("fd650"))
+        panel["compatible"] = b"other,fd650\0"
+        self.assertFalse(dt.trees(fdt(panel=panel))[0].get("fd650"))
+
+    def test_fd650_no_fallback_to_reference_pins(self):
+        panel = {"compatible": b"oranth,fd650\0", "status": b"disabled\0",
+                 "fd650_gpio_clk": cells(99, 8, 11, 0),
+                 "fd650_gpio_dat": cells(7, 8, 12, 1, 0xffffffff, 0xffffffff, 0)}
+        report = board.review(dtb=self.save("base", fdt(panel=panel)))
+        found = report["base"][0]["fd650"]["/display"]
+        self.assertEqual(found, {"status": ["disabled"], "clk": None, "dat": None})
+        self.assertFalse(report["usb_ready"])
+        self.assertEqual(report["board_revision"], "unverified")
+        del panel["fd650_gpio_dat"]
+        self.assertIsNone(dt.trees(fdt(panel=panel))[0]["fd650"]["/display"]["dat"])
 
     def test_vendor_boot_and_multiple_trees(self):
         for version, page in ((3, 2048), (4, 4096)):
