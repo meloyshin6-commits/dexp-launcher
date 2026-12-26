@@ -13,6 +13,17 @@ from review_dz432 import PHYSICAL_TARGET, RADIO_FILES, RADIO_LIMIT, radio_invent
 
 TEXT_LIMIT = 1 << 20
 MEDIA_NAME = r"media_codecs(?:_[A-Za-z0-9_.-]+)?\.xml"
+# Diagnostics 1.1, pages 6 and 7 on DZ-432_TVM1_261013. A name listed
+# with the HW flag does not tell us which decoder a player actually opens.
+STOCK_HW = {
+    "video/avc": "OMX.allwinner.video.decoder.avc",
+    "video/hevc": "OMX.allwinner.video.decoder.hevc",
+    "video/x-vnd.on2.vp9": "OMX.allwinner.video.decoder.vp9",
+    "video/x-vnd.on2.vp8": "OMX.allwinner.video.decoder.vp8",
+    "video/mpeg2": "OMX.allwinner.video.decoder.mpeg2",
+}
+VIDEO_TYPES = set(STOCK_HW) | {"video/av01", "video/dolby-vision"}
+TVM_RIGHT_SCAN = 106
 # Android InputDevice.cpp formats the ids as lower-case hex. Retain the exact
 # case to avoid implying that a differently named file would be selected.
 REMOTE = r"(?:Vendor_1d5a_Product_c081(?:_Version_[a-f0-9]{4})?|TVM_Remote_Keyboard)\.kl"
@@ -56,7 +67,7 @@ def codec_info(data, path, names):
     for codec in root.findall("./Decoders/MediaCodec"):
         for item in [codec] + codec.findall("Type"):
             mime = codec.get("type") if item is codec else item.get("name")
-            if mime not in ("video/avc", "video/hevc", "video/x-vnd.on2.vp9", "video/av01"):
+            if mime not in VIDEO_TYPES:
                 continue
             limits = {}
             for limit in item.findall("Limit"):
@@ -74,7 +85,13 @@ def codec_info(data, path, names):
                 row["blocks_per_second_1080p60"] = ((1920+w-1)//w) * ((1080+h-1)//h) * 60
                 row["declared_max_blocks_per_second"] = int(rate[1])
             rows.append(row)
-    return {"decoders": rows, "includes": includes, "missing_in_directory": missing}
+    # A performance-only update is not itself a decoder declaration. Never
+    # pool separate XML files to infer what is installed or selected at runtime.
+    matches = {row["type"]: row["name"] for row in rows
+               if not row["update"] and row["type"] in STOCK_HW
+               and row["name"] == STOCK_HW[row["type"]]}
+    return {"decoders": rows, "includes": includes, "missing_in_directory": missing,
+            "stock_hw_names": matches}
 
 
 def lines(data):
@@ -98,7 +115,13 @@ def key_layout(data):
         if identifier in bindings:
             raise ValueError("Duplicate Android key binding")
         bindings[identifier] = fields[code+1]
-    return {"bindings": bindings}
+    binding = bindings.get(str(TVM_RIGHT_SCAN))
+    comparison = "not_listed" if binding is None else (
+        "match" if binding == "DPAD_RIGHT" else "different")
+    return {"bindings": bindings,
+            "observed_right": {"device": "TVM Remote Keyboard", "vid_pid": "1D5A:C081",
+                               "scan": TVM_RIGHT_SCAN, "keycode": "KEYCODE_DPAD_RIGHT",
+                               "comparison": comparison}}
 
 
 def mount_info(data):

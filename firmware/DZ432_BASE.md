@@ -95,21 +95,41 @@
 
 Для сравнения использованы исходники Apollo, два примера раскладки с идентификатором пульта и отдельные файлы TX68. Это разные устройства. Системных файлов самой DZ-432 B4 в этой выборке нет.
 
+### Видео на штатной системе B4
+
+На странице 6 из 8 диагностики VΛRDEN на `DZ-432_TVM1_261013` видны следующие имена. Экран показывает [обычный список кодеков Android](https://developer.android.com/reference/android/media/MediaCodecList#REGULAR_CODECS). Пометка [HW](https://developer.android.com/reference/android/media/MediaCodecInfo#isHardwareAccelerated()) отражает сведения, заявленные производителем.
+
+| Формат | Имя с пометкой HW | Другие имена на экране |
+| --- | --- | --- |
+| `video/avc` | `OMX.allwinner.video.decoder.avc` | `c2.android.avc.decoder`, `OMX.google.h264.decoder` |
+| `video/hevc` | `OMX.allwinner.video.decoder.hevc` | `c2.android.hevc.decoder`, `OMX.google.hevc.decoder` |
+| `video/av01` | Нет данных | Нет данных |
+| `video/x-vnd.on2.vp9` | `OMX.allwinner.video.decoder.vp9` | — |
+| `video/x-vnd.on2.vp8` | `OMX.allwinner.video.decoder.vp8` | `c2.android.vp8.decoder`, `OMX.google.vp8.decoder` |
+| `video/dolby-vision` | Нет данных | Нет данных |
+| `video/mpeg2` | `OMX.allwinner.video.decoder.mpeg2` | — |
+
+Все пять пар «формат и имя с HW» найдены в основном `media_codecs.xml` Apollo. Для каждого XML [проверка](../tools/review_vendor.py) помещает совпадающие объявления в `stock_hw_names`. Она пропускает кодировщики, записи с `update` и одноимённые декодеры с другим типом. Совпадение имён не доказывает, что библиотеки и прошивки одинаковы. Для AV1 и Dolby Vision отсутствие данных на экране оставляет вопрос о поддержке открытым. Во время просмотра в Wink и VK Видео ещё предстоит измерить частоту и пропуски кадров и записать имя используемого декодера.
+
 ### Экран и декодирование
 
 В [описании экрана](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/device/softwinner/apollo/common/display/config.mk#L6-L24) включены графический пакет, компоновщик слоёв и распределитель буферов. Для [32-битного варианта](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/hardware/aw/gpu/product_config.mk#L40-L55) предусмотрен `vendor/lib/egl/libGLES_mali.so`. [При запуске](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/device/softwinner/apollo/common/system/init.sun50iw9p1.rc#L51-L53) есть отдельный запрос на загрузку `mali_kbase.ko`. Из наличия одного файла нельзя заключить, что запущены все три компонента.
 
-В [правилах мультимедиа](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/device/softwinner/apollo/common/media/config.mk) есть безусловное копирование двух XML в `vendor/etc`. Копирование отдельного описания Codec2 и включение службы в этом фрагменте зависят от условия. Установка Codec2 на B4 не подтверждена.
+В [правилах мультимедиа](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/device/softwinner/apollo/common/media/config.mk) есть безусловное копирование двух XML в `vendor/etc`. Копирование отдельного описания Codec2 и включение службы в этом фрагменте зависят от условия. На B4 видны компоненты `c2.android` для AVC, HEVC и VP8. Наличие отдельной службы Allwinner Codec2 пока не подтверждено.
 
-| Сведения из [media_codecs.xml](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/device/softwinner/apollo/common/media/codec/media_codecs.xml#L101-L232) | AVC | HEVC | VP9 |
-| --- | --- | --- | --- |
-| Размер блока в пикселях | 16 × 16 | 16 × 16 | 16 × 16 |
-| Верхняя граница блоков в секунду | 489 600 | 489 600 | 489 600 |
-| Явная точка производительности 1920 × 1080 | 50 кадров/с | 50 кадров/с | Нет |
+| Apollo · [media_codecs.xml](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/device/softwinner/apollo/common/media/codec/media_codecs.xml#L101-L232) | AVC | HEVC | VP9 | VP8 | MPEG-2 |
+| --- | --- | --- | --- | --- | --- |
+| Размер блока в пикселях | 16 × 16 | 16 × 16 | 16 × 16 | 16 × 16 | 16 × 16 |
+| Верхняя граница блоков в секунду | 489 600 | 489 600 | 489 600 | 489 600 | 489 600 |
+| Явная точка производительности 1920 × 1080 | 50 кадров/с | 50 кадров/с | Нет | 50 кадров/с | 50 кадров/с |
 
-Для кадра 1920 × 1080 нужны 120 × 68 блоков с [округлением вверх](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/frameworks/base/media/java/android/media/MediaCodecInfo.java#L1678-L1689). Для 60 кадров/с получается 489 600 блоков/с. Совпадение одного ограничения не гарантирует частоту. Поля [measured-frame-rate](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/device/softwinner/apollo/common/media/codec/media_codecs_performance.xml#L46-L80) для этих декодеров относятся в том числе к **1920 × 1088**. Утилита оставляет размеры без округления и отдельно выводит каждое объявление и уточнение. Для B4 нужны собственные файлы и замеры фактического декодера, пропусков кадров и частоты HDMI.
+Для кадра 1920 × 1080 нужны 120 × 68 блоков с [округлением вверх](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/frameworks/base/media/java/android/media/MediaCodecInfo.java#L1678-L1689). Для 60 кадров/с получается 489 600 блоков/с. Совпадение одного ограничения не гарантирует частоту. Поля [measured-frame-rate](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/device/softwinner/apollo/common/media/codec/media_codecs_performance.xml#L46-L80) для AVC, HEVC и VP9 относятся в том числе к **1920 × 1088**. Утилита оставляет размеры без округления и отдельно выводит каждое объявление и уточнение. Для B4 нужны собственные файлы и замеры фактического декодера, пропусков кадров и частоты HDMI.
 
 ### Пульт TVM
+
+На странице 7 из 8 диагностики зафиксировано одно событие от `TVM Remote Keyboard [1D5A / C081]`. Кнопка «вправо» дала [скан-код](https://developer.android.com/reference/android/view/KeyEvent#getScanCode()) `106` и код Android `KEYCODE_DPAD_RIGHT`. На этом же экране перечислены `sunxi-ir [0001 / 0001]`, `sunxi-ir-uinput [0000 / 0000]` и `virtual-search [18D1 / 0100]`. Этот кадр не проверяет работу остальных кнопок, сопряжение и выход из сна.
+
+В обеих раскладках ниже скан-коду `106` соответствует `DPAD_RIGHT`. Для каждого файла поле `observed_right.comparison` содержит `match` при совпадении, `different` при другом назначении и `not_listed` при отсутствии кода. Запись `key usage 106` обозначает HID usage и не считается скан-кодом.
 
 [Android 12](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/frameworks/native/libs/input/InputDevice.cpp#L54-L82) проверяет вариант с версией устройства, затем только с парой VID/PID и затем с именем устройства. Версия пульта не установлена. Два открытых примера для `1D5A:C081` расходятся по коду 139. В [примере JMGO](https://github.com/Project-Lumen-OS/lumen-os/blob/2083b1b74efc32ad7409f063da0ddd5cdc0eaafc/devices/kd11cn/image/keylayout/jmgo_Vendor_1d5a_Product_c081.kl) это MENU, в [примере HY350MAX](https://github.com/asrma7/HY350MAX-Mic-Fix/blob/7c80784fbf6ac9f54ce1a9e8f022f693562b4023/system/usr/keylayout/Vendor_1d5a_Product_c081.kl) — SETTINGS. Также отличаются коды 61 и 217. Обе раскладки сторонние. Штатные назначения кнопок DEXP по ним не выбирались.
 

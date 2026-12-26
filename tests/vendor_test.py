@@ -65,6 +65,46 @@ class TestVendor(unittest.TestCase):
                          ["media_codecs_google_video.xml"])
         self.assertEqual(len(r["media"]), 2)
 
+    def test_all_five_stock_decoder_declarations(self):
+        pairs = [("avc", "avc"), ("hevc", "hevc"), ("x-vnd.on2.vp9", "vp9"),
+                 ("x-vnd.on2.vp8", "vp8"), ("mpeg2", "mpeg2")]
+        body = "".join(f'<MediaCodec name="OMX.allwinner.video.decoder.{name}" type="video/{t}"/>'
+                       for t, name in pairs)
+        data = "<MediaCodecs><Decoders>" + body + "</Decoders></MediaCodecs>"
+        result = self.run_zip({"media_codecs.xml": data})
+        row = result["media"]["media_codecs.xml"]
+        self.assertEqual(row["stock_hw_names"], {"video/"+t: "OMX.allwinner.video.decoder."+name
+                                                 for t, name in pairs})
+        self.assertFalse(result["device_tested"] or result["usb_ready"])
+
+    def test_stock_name_match_requires_correct_type_and_declaration(self):
+        other = b"""<MediaCodecs><Decoders>
+          <MediaCodec name="OMX.allwinner.video.decoder.vp9" type="video/x-vnd.on2.vp8"/>
+          <MediaCodec name="c2.allwinner.hevc.decoder" type="video/hevc"/>
+          <MediaCodec name="c2.android.av1.decoder" type="video/av01"/>
+          <MediaCodec name="example.decoder" type="video/dolby-vision"/>
+        </Decoders></MediaCodecs>"""
+        r = self.run_zip({"vendor/etc/media_codecs.xml": MEDIA,
+                          "vendor/etc/media_codecs_performance.xml": PERF,
+                          "system/etc/media_codecs.xml": other})["media"]
+        self.assertEqual(r["vendor/etc/media_codecs.xml"]["stock_hw_names"],
+                         {"video/avc":"OMX.allwinner.video.decoder.avc"})
+        self.assertEqual(r["vendor/etc/media_codecs_performance.xml"]["stock_hw_names"], {})
+        self.assertEqual(len(r["system/etc/media_codecs.xml"]["decoders"]), 4)
+        self.assertEqual(r["system/etc/media_codecs.xml"]["stock_hw_names"], {})
+
+    def test_tvm_right_scan_code_is_not_a_usage_or_a_test_of_the_remote(self):
+        for line, status in [(b"key 106 DPAD_RIGHT", "match"),
+                             (b"key 0x6a DPAD_RIGHT WAKE", "match"),
+                             (b"key 106 DPAD_LEFT", "different"),
+                             (b"key usage 106 DPAD_RIGHT", "not_listed")]:
+            with self.subTest(line=line):
+                result = self.run_zip({REMOTE:line})
+                seen = result["keylayouts"][REMOTE]["observed_right"]
+                self.assertEqual((seen["scan"], seen["keycode"]), (106, "KEYCODE_DPAD_RIGHT"))
+                self.assertEqual(seen["comparison"], status)
+                self.assertFalse(result["remote_tested"] or result["usb_ready"])
+
     def test_standalone_transfer_does_not_read_adjacent_files(self):
         path = self.root / "media_codecs.xml"
         path.write_bytes(MEDIA)
