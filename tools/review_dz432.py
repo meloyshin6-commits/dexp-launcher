@@ -18,6 +18,21 @@ SECTOR = 512
 # StatFs(getFilesDir()) was displayed to one decimal place as 25.7 GiB.
 DATA_MIN = 2565 * (1 << 30) // 100
 REFERENCES = Path(__file__).resolve().parents[1] / "firmware/dz432-reference.json"
+# Markings on this DZ-432 and observations from its stock system. These describe
+# the destination, never the origin or compatibility of a supplied file.
+PHYSICAL_TARGET = {
+    "pcb": "JH-H618-DZ-432-B4-V1.0", "pcb_code": "20250825", "soc": "H618",
+    "dram_marking": "D9PQL", "dram_packages": 8, "emmc": "KLMBG2JETD-B041",
+    "emmc_name": "BJTD4R", "radio": "AW869A", "pmic": "AXP313A", "display": "FD650B-S",
+    "stock_build": "DZ-432_TVM1_261013", "sdio": ["544A:0146", "5449:0145"],
+}
+RADIO_LIMIT = 4 << 20
+# aic_bsp_8800d.c, AICBSP_CPMODE_WORK. U04 uses the same names as U03.
+RADIO_TABLES = {
+    "U02": {"fmacfw.bin", "fw_adid.bin", "fw_patch.bin", "fw_patch_table.bin"},
+    "U03/U04": {"fmacfw.bin", "fw_adid_u03.bin", "fw_patch_u03.bin", "fw_patch_table_u03.bin"},
+}
+RADIO_FILES = set.union(*RADIO_TABLES.values()) | {"aic_userconfig.txt"}
 
 
 def read_file(path, limit):
@@ -115,21 +130,20 @@ def check_layout(sizes, label, issues):
         issues.append(f"{label} userdata smaller than observed /data. Check final resized layout")
 
 
-def radio_files(folder, issues):
-    """Compare only working-mode filenames. No chip revision inferred from filenames."""
-    require(folder.is_dir() and not folder.is_symlink(), "Expected a radio firmware directory")
+def radio_inventory(read, issues):
+    """Compare one location at a time. Never infer the silicon revision from filenames."""
     bpi = {Path(p).name: digest for p, (group, _, digest) in load_manifest().items()
            if group == "sdio-firmware"}
     radxa = {Path(p).name: digest for p, digest in
              json.loads(REFERENCES.read_text())["Radxa"]["files"].items()}
-    require(bpi.keys() == radxa.keys() and len(bpi) == 8, "Inconsistent radio references")
+    require(bpi.keys() == radxa.keys() == RADIO_FILES, "Inconsistent radio references")
     found, missing = {}, []
     for name in sorted(bpi):
-        path = folder / name
-        if not path.exists() and not path.is_symlink():
+        data = read(name)
+        if data is None:
             missing.append(name)
             continue
-        digest = sha256(read_file(path, 4 << 20)).hexdigest()
+        digest = sha256(data).hexdigest()
         matches = [source for source, hashes in (("Apollo", bpi), ("Radxa", radxa))
                    if digest == hashes[name]]
         found[name] = {"sha256": digest, "matches": matches}
@@ -138,14 +152,33 @@ def radio_files(folder, issues):
     singles = {item["matches"][0] for item in found.values() if len(item["matches"]) == 1}
     if len(singles) > 1:
         issues.append("Radio files match different reference sets. Check vendor provenance")
-    return {"files": found, "absent_from_directory": missing, "chip_revision": "unknown"}
+    gaps = {label: sorted(names - found.keys()) for label, names in RADIO_TABLES.items()}
+    if found and all(gaps.values()):
+        issues.append("No complete AIC8800D working-mode filename set in this location")
+    matches = [source for source in ("Apollo", "Radxa")
+               if not missing and all(source in item["matches"] for item in found.values())]
+    return {"files": found, "absent_from_directory": missing, "chip_revision": "unknown",
+            "missing_by_table": gaps, "full_reference_matches": matches}
+
+
+def radio_files(folder, issues):
+    require(folder.is_dir() and not folder.is_symlink(), "Expected a radio firmware directory")
+
+    def read(name):
+        path = folder / name
+        if not path.exists() and not path.is_symlink():
+            return None
+        return read_file(path, RADIO_LIMIT)
+
+    return radio_inventory(read, issues)
 
 
 def review(*, dtb=None, vendor_boot=None, dtbo=None, gpt=None, fex=None, radio=None):
     require(any((dtb, vendor_boot, dtbo, gpt, fex, radio)) and not (dtb and vendor_boot),
             "Specify board files and choose only one base tree source")
     issues = []
-    report = {"board_revision": "unverified", "usb_ready": False, "issues": issues,
+    report = {"physical_target": PHYSICAL_TARGET, "board_revision": "unverified",
+              "usb_ready": False, "issues": issues,
               "overlays_applied": False, "device_tested": False}
     if vendor_boot:
         require(vendor_boot.is_file() and not vendor_boot.is_symlink(), "Expected a vendor_boot file")

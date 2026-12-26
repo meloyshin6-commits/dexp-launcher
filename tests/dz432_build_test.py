@@ -217,6 +217,30 @@ m(){
         self.assertEqual(r["restore"],"untested")
         self.assertEqual(r["signature"],"unverified")
 
+    def test_aw869a_vendor_inventory_is_separate_from_target_identity(self):
+        base="VENDOR/etc/firmware/"
+        files={base+name:b"fixture" for name in (
+            "fmacfw.bin","fw_adid.bin","fw_patch.bin","fw_patch_table.bin")}
+        files["VENDOR/lib/modules/aic8800_fdrv.ko"]=b"fixture"
+        files["PRODUCT/etc/firmware/fw_adid_u03.bin"]=b"other product"
+        files["SYSTEM/vendor/etc/firmware/fw_patch_u03.bin"]=b"separate root"
+        r=self.stage_zip(files)
+        self.assertEqual(r["physical_target"]["pcb"],"JH-H618-DZ-432-B4-V1.0")
+        self.assertEqual(r["board_revision"],"unverified")
+        self.assertEqual(r["radio_modules"],["aic8800_fdrv.ko"])
+        self.assertEqual(r["radio_firmware"][base]["missing_by_table"]["U02"],[])
+        self.assertNotIn("fw_patch_u03.bin",r["radio_firmware"][base]["files"])
+        self.assertNotIn("fw_adid_u03.bin",r["radio_firmware"][base]["files"])
+        self.assertTrue(r["radio_firmware"]["SYSTEM/vendor/etc/firmware/"]["warnings"])
+        self.assertEqual(r["radio_firmware"][base]["chip_revision"],"unknown")
+        self.assertFalse(r["usb_ready"])
+        self.assertEqual(self.stage_zip()["radio_firmware"],{})
+
+    def test_radio_payload_bounds(self):
+        for data in (b"",bytes((4<<20)+1)):
+            r=self.stage_zip({"VENDOR/etc/firmware/fmacfw.bin":data})
+            self.assertTrue(any("fmacfw.bin" in reason for reason in r["issues"]))
+
     def test_runtime_snapshot_properties(self):
         vendor="ro.product.vendor.model=DZ-432\nro.product.vendor.device=lab\n"
         for prop in ("ro.virtual_ab.enabled","ro.virtual_ab.compression.enabled"):

@@ -297,6 +297,47 @@ class BoardFiles(unittest.TestCase):
         self.assertEqual(result["radio"]["chip_revision"], "unknown")
         self.assertIn("different reference", result["issues"][0])
 
+    def test_full_radio_reference_needs_all_eight_hashes(self):
+        refs = {Path(p).name: d for p, d in
+                json.loads(board.REFERENCES.read_text())["Radxa"]["files"].items()}
+        for name in refs:
+            self.save(name, name.encode())
+        with patch.object(board, "sha256", side_effect=lambda v: Mock(hexdigest=lambda: refs[v.decode()])):
+            result = board.review(radio=self.root)
+            self.assertEqual(result["radio"]["full_reference_matches"], ["Radxa"])
+            self.assertEqual(result["radio"]["chip_revision"], "unknown")
+            self.assertFalse(result["usb_ready"])
+            (self.root / "aic_userconfig.txt").unlink()
+            result = board.review(radio=self.root)
+            self.assertFalse(result["radio"]["full_reference_matches"])
+            self.assertEqual(result["radio"]["missing_by_table"], {"U02": [], "U03/U04": []})
+
+    def test_board_marking_does_not_certify_firmware(self):
+        result = board.review(dtb=self.save("base", fdt()))
+        self.assertEqual(result["physical_target"]["pcb"], "JH-H618-DZ-432-B4-V1.0")
+        self.assertEqual(result["physical_target"]["radio"], "AW869A")
+        self.assertEqual(result["physical_target"]["emmc"], "KLMBG2JETD-B041")
+        self.assertEqual(result["board_revision"], "unverified")
+        self.assertFalse(result["usb_ready"])
+
+    def test_aw869a_working_sets_never_mix_bt_revisions(self):
+        for name in ("fw_adid.bin", "fw_patch_u03.bin", "fw_patch_table_u03.bin",
+                     "fmacfw_rf.bin", "aic_userconfig.txt"):
+            self.save(name, b"fixture")
+        mixed = board.review(radio=self.root)
+        self.assertTrue(any("working-mode" in flag for flag in mixed["issues"]))
+        self.assertEqual(mixed["radio"]["missing_by_table"]["U03/U04"],
+                         ["fmacfw.bin", "fw_adid_u03.bin"])
+        self.save("fmacfw.bin", b"fixture")
+        self.save("fw_adid_u03.bin", b"fixture")
+        result = board.review(radio=self.root)
+        self.assertEqual(result["radio"]["missing_by_table"]["U03/U04"], [])
+        self.assertEqual(result["radio"]["missing_by_table"]["U02"],
+                         ["fw_patch.bin", "fw_patch_table.bin"])
+        self.assertEqual(result["radio"]["chip_revision"], "unknown")
+        self.assertEqual(result["radio"]["full_reference_matches"], [])
+        self.assertFalse(result["usb_ready"])
+
     def test_no_links_or_empty_request(self):
         self.assertRaises(ValueError, board.review)
         link = self.root / "link"

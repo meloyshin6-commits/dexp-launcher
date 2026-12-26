@@ -5,12 +5,14 @@ from io import BytesIO
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile, BadZipFile
 from integrate_systemui import patch
+from review_dz432 import PHYSICAL_TARGET, RADIO_FILES, RADIO_LIMIT, radio_inventory
 from review_ota import review as inspect_ota
 
 SRC = Path(__file__).resolve().parents[1]
@@ -225,10 +227,31 @@ def match_update(report, ota):
         if not report.get(key) or report[key]!=result.get(key):
             issues.append("OTA: missing or mismatched "+key)
 
+def packaged_radio(z, names):
+    """Read the H618 vendor firmware locations without combining separate roots."""
+    inventories = {}
+    for prefix in ("VENDOR/etc/firmware/", "SYSTEM/vendor/etc/firmware/"):
+        if not any(prefix+name in names for name in RADIO_FILES):
+            continue
+
+        def read(name):
+            if prefix+name not in names:
+                return None
+            entry=z.getinfo(prefix+name)
+            kind=stat.S_IFMT(entry.external_attr >> 16)
+            if (kind not in (0,stat.S_IFREG) or entry.flag_bits & 1
+                    or not 0 < entry.file_size <= RADIO_LIMIT):
+                raise ValueError("Invalid radio payload: "+entry.filename)
+            return z.read(entry)
+
+        warnings=[]
+        inventories[prefix]=dict(radio_inventory(read,warnings),warnings=warnings)
+    return inventories
+
 def review(target, ota=None):
     """Report structural compatibility. No package extraction, key handling or trust decision."""
     issues=[]
-    report={"product":"varden_dz432","issues":issues,"usb_ready":False,
+    report={"product":"varden_dz432","physical_target":PHYSICAL_TARGET,"issues":issues,"usb_ready":False,
             "signature":"unverified","board_revision":"unverified","restore":"untested"}
     try:
         with ZipFile(target) as z:
@@ -301,6 +324,7 @@ def review(target, ota=None):
                     issues.append("Missing "+name)
             report["radio_modules"] = sorted({Path(n).name for n in files if
                 "aic8800" in n.lower() and n.endswith(".ko")})
+            report["radio_firmware"] = packaged_radio(z,names)
             report["return_path"]["bootctl_present"]="SYSTEM/bin/bootctl" in files
             for prop,flag in (("ro.virtual_ab.enabled","virtual_ab_declared"),
                               ("ro.virtual_ab.compression.enabled","compression_declared")):
