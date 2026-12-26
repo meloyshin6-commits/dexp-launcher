@@ -4,8 +4,8 @@
     "sha256": "e15705a3b7a7dc217280975a9202a47603aa29eaf595fda9d2a6c17d26e24a9e",
     "bytes": 1088461020
   },
-  "source_job": "https://github.com/meloyshin6-commits/dexp-launcher/actions/runs/51971176880/job/160686218051",
-  "source_commit": "13c8b3dc84c11afd833356fa7cb9f83bfce1ae36",
+  "source_job": "https://github.com/meloyshin6-commits/dexp-launcher/actions/runs/51972210728/job/160689454974",
+  "source_commit": "ca5821b703863f48d255818eb5b6753e25373226",
   "host_dtc": "1.7.2",
   "target": "JH-H618-DZ-432-B4-V1.0",
   "board_revision": "unverified",
@@ -267,6 +267,30 @@
     "Declared disk smaller than observed /data. Check final layout"
   ],
   "overlays_applied": false,
+  "android_headers": {
+    "vendor_boot": [
+      {
+        "offset": 91174912,
+        "version": 3,
+        "dtb_offset": 91181056,
+        "trees": [
+          "e737fad332eaefe20b9a37c0f50f1e3bc8ca8d88f18fa1e5eaaec6929c62ff21"
+        ]
+      }
+    ],
+    "dt_tables": [
+      {
+        "offset": 1912729600,
+        "entries": [
+          {
+            "sha256": "05f3ce2060296532fad8fd714769f0024532267e7aefc2f2bbfcf8a40083a1ef",
+            "table_id": 26624,
+            "table_rev": 16777728
+          }
+        ]
+      }
+    ]
+  },
   "analysis": "review_required",
   "unverified_android_labels": {
     "ro.system.build.version.sdk": [
@@ -283,6 +307,26 @@
     ]
   },
   "scenario": {
+    "reference_conditions": {
+      "pmu0_binding": "x-powers,axp1530",
+      "if_normal_boot_and_valid_overlay": {
+        "axp1530": "skip",
+        "axp806": "attempt_overlay"
+      },
+      "if_kernel_tree_retains_aliases": {
+        "mmc2": {
+          "path": "/soc@3000000/sdmmc@4022000",
+          "input": [
+            "disabled"
+          ],
+          "if_emmc2_detected_and_fixup_succeeds": "okay"
+        }
+      },
+      "actual_bootloader": "unverified",
+      "detected_pmic": null,
+      "sd_card_emmc_state": "unknown",
+      "installation_allowed": false
+    },
     "selection": "pinned experiment only",
     "bootloader_selection_known": false,
     "changes": {

@@ -11,6 +11,56 @@ from simulate_dz432_test import enable_storage
 import shutil
 
 
+def mbr(*, first=2, last=10, tail=0, label=b"UDISK"):
+    from struct import pack_into
+    from zlib import crc32
+    raw = bytearray(16384)
+    pack_into("<II8sIII", raw, 0, 0, 0x100, b"softw411", 4, 0, 2)
+    for i,(start, length, name) in enumerate(((first, 8, b"boot_a"), (last, tail, label))):
+        pack_into("<4I16x16s", raw, 32+i*128, start>>32, start & 0xffffffff,
+                  length>>32, length & 0xffffffff, name)
+    pack_into("<I", raw, 0, crc32(raw[4:]))
+    return bytes(raw)
+
+
+class Layout(unittest.TestCase):
+    def test_verified_copy_and_64bit_sector_order(self):
+        parsed = survey(b"pre"+mbr(last=(1<<32)+15,tail=(1<<32)+11))["sunxi_layout"]
+        self.assertEqual(parsed["mbr_copies"][0]["offset"], 3)
+        self.assertEqual(parsed["layouts"][0]["starts_lba"]["UDISK"], (1<<32)+15)
+        self.assertEqual(parsed["layouts"][0]["bytes_by_name"]["UDISK"], ((1<<32)+11)*512)
+        self.assertFalse(parsed["runtime_resize_verified"] or parsed["installation_allowed"])
+
+    def test_invalid_copy_not_used(self):
+        valid = mbr()
+        for data in (valid[:-1], valid[:-1]+b"a", mbr(last=9), mbr(label=b"boot_a",tail=1),
+                     mbr(label=b"empty"), mbr(last=2**64-1,tail=2), mbr(label=b"\xff")):
+            self.assertEqual(survey(data)["sunxi_layout"]["mbr_copies"], [])
+
+    def test_package_membership_and_copy_disagreement(self):
+        from struct import pack_into
+        data = bytearray(2048)+mbr()+mbr()+mbr(last=11)
+        pack_into("<8sII8xQ",data,0,b"IMAGEWTY",0x300,1024,len(data))
+        pack_into("<III",data,56,1024,1,1024)
+        data[1040:1056] = b"1234567890___MBR"
+        pack_into("<QQQ",data,1024+292,32768,32768,2048)
+        layout = survey(data)["sunxi_layout"]
+        self.assertEqual([c["layout"] for c in layout["mbr_copies"]],[0,0,1])
+        self.assertEqual(layout["package"]["items"][0]["mbr_offsets"],[2048,18432])
+        self.assertFalse(layout["package"]["items"][0]["primary_gpt_at_start"])
+        pack_into("<Q",data,1024+308,40960)
+        self.assertEqual(survey(data)["sunxi_layout"]["package"]["status"],"invalid_item")
+        self.assertEqual(survey(data[:4096])["sunxi_layout"]["package"]["items"],[])
+
+    def test_matching_order_requires_matching_fixed_sizes(self):
+        import sunxi_layout
+        from review_tx68_6521 import positions
+        tables = [{"bytes_by_name": d,"offset":i} for i,d in enumerate((
+            {"boot_a":4096,"UDISK":512}, {"boot_a":512,"UDISK":512}, {"UDISK":512,"boot_a":4096}))]
+        result = sunxi_layout.inspect(mbr(),positions,tables)
+        self.assertEqual(result["layouts"][0]["matching_gpt_offsets_except_last_size"],[0])
+
+
 class Survey(unittest.TestCase):
     def test_boot_hypotheses_need_both_alias_and_controller(self):
         tree = dt.nodes(fdt())

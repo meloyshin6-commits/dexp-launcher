@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED, BadZipFile
 
 import board_dtb as dt
+import sunxi_layout
 from h618_boot_paths import choices, embedded
 from review_dz432 import PHYSICAL_TARGET, DATA_MIN, primary_gpt, check_layout, check_trees
 
@@ -78,7 +79,7 @@ def survey(data):
     result = {"target": PHYSICAL_TARGET["pcb"], "board_revision": "unverified",
               "device_tested": False, "usb_ready": False, "installation_allowed": False,
               "image_bytes": len(data), "image_sha256": sha256(data).hexdigest(),
-              "scope": "embedded uncompressed FDT and primary GPT candidates only",
+              "scope": "embedded uncompressed FDT, primary GPT and Sunxi layout candidates only",
               "trees": [], "tables": [], "issues": [], "overlays_applied": False}
     examined = 0
     bases, overlays = [], []
@@ -121,6 +122,7 @@ def survey(data):
             issues.append("Declared disk smaller than observed /data. Check final layout")
     if not result["tables"]:
         issues.append("No validated primary GPT visible. Final layout unknown")
+    result["sunxi_layout"] = sunxi_layout.inspect(data, positions, result["tables"])
     result["android_headers"] = embedded(data, positions)
     result["issues"] = list(dict.fromkeys(issues))
     result["analysis"] = "review_required" if bases else "inconclusive"
