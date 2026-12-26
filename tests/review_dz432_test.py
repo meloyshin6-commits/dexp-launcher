@@ -19,7 +19,8 @@ def cells(*values):
     return pack(">" + "I" * len(values), *values)
 
 
-def fdt(overlay=False, controller=7, handle=7, panel=None, supply=None, local=False, pmic=None):
+def fdt(overlay=False, controller=7, handle=7, panel=None, supply=None, local=False, pmic=None,
+        emmc_status=b"disabled\0"):
     names, data = bytearray(), bytearray()
 
     def node(name):
@@ -78,7 +79,7 @@ def fdt(overlay=False, controller=7, handle=7, panel=None, supply=None, local=Fa
         node("sdmmc@4022000")
         prop("compatible", b"allwinner,sunxi-mmc-v4p6x\0")
         prop("cd-gpios", cells(handle, 8, 16, 17))
-        prop("status", b"disabled\0")
+        prop("status", emmc_status)
         data.extend(cells(2))
         if panel is not None:
             node("display")

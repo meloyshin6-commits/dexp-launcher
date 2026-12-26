@@ -173,6 +173,31 @@ def radio_files(folder, issues):
     return radio_inventory(read, issues)
 
 
+def check_trees(report, issues):
+    """Check each described tree without guessing which overlays the loader chooses."""
+    if "overlays" in report:
+        if not all(tree["overlay"] for tree in report["overlays"]):
+            issues.append("Unrecognized overlay structure")
+        base_chips = {chip for tree in report.get("base", []) for chip in tree["pmic"]}
+        overlay_chips = {chip for tree in report["overlays"] for chip in tree["pmic"]}
+        if base_chips and overlay_chips - base_chips:
+            issues.append("Overlay changes power controller binding. Check actual overlay selection")
+    for group in ("base", "overlays"):
+        for index, tree in enumerate(report.get(group, [])):
+            for path, node in tree["power_nodes"].items():
+                if node["axp313a_evidence"] == "other":
+                    issues.append(f"{group}[{index}] {path} names {node['compatible'][0]}. "
+                                  "Check against photographed AXP313A and effective tree")
+    for entry in report.get("base", []):
+        if entry.get("reference"):
+            issues.append("Known TX68 reference DTB. No verified DZ-432 provenance")
+        if not entry["same_dt_strings_only"]:
+            issues.append("Base tree differs from the observed DT model or compatible strings")
+        for node, properties in entry.get("controllers", {}).items():
+            if node.endswith("/sdmmc@4022000") and properties["status"] == ["disabled"]:
+                issues.append("eMMC controller disabled in base DTB. Check effective tree")
+
+
 def review(*, dtb=None, vendor_boot=None, dtbo=None, gpt=None, fex=None, radio=None):
     require(any((dtb, vendor_boot, dtbo, gpt, fex, radio)) and not (dtb and vendor_boot),
             "Specify board files and choose only one base tree source")
@@ -188,28 +213,9 @@ def review(*, dtb=None, vendor_boot=None, dtbo=None, gpt=None, fex=None, radio=N
         report["base"] = trees(read_file(dtb, MAX_REGION))
     if dtbo:
         report["overlays"] = trees(read_file(dtbo, MAX_REGION))
-        if not all(tree["overlay"] for tree in report["overlays"]):
-            issues.append("Unrecognized overlay structure")
-        base_chips = {chip for tree in report.get("base", []) for chip in tree["pmic"]}
-        overlay_chips = {chip for tree in report["overlays"] for chip in tree["pmic"]}
-        if base_chips and overlay_chips - base_chips:
-            issues.append("Overlay changes power controller binding. Check actual overlay selection")
-    for group in ("base", "overlays"):
-        for index, tree in enumerate(report.get(group, [])):
-            for path, node in tree["power_nodes"].items():
-                if node["axp313a_evidence"] == "other":
-                    issues.append(f"{group}[{index}] {path} names {node['compatible'][0]}. "
-                                  "Check against photographed AXP313A and effective tree")
+    check_trees(report, issues)
     if radio:
         report["radio"] = radio_files(radio, issues)
-    for entry in report.get("base", []):
-        if entry.get("reference"):
-            issues.append("Known TX68 reference DTB. No verified DZ-432 provenance")
-        if not entry["same_dt_strings_only"]:
-            issues.append("Base tree differs from the observed DT model or compatible strings")
-        for node, properties in entry.get("controllers", {}).items():
-            if node.endswith("/sdmmc@4022000") and properties["status"] == ["disabled"]:
-                issues.append("eMMC controller disabled in base DTB. Check effective tree")
     if gpt:
         raw = read_file(gpt, 4 << 20)
         table = report["gpt"] = primary_gpt(raw)

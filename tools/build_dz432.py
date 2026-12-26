@@ -12,7 +12,9 @@ import tempfile
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile, BadZipFile
 from integrate_systemui import patch
-from review_dz432 import PHYSICAL_TARGET, RADIO_FILES, RADIO_LIMIT, radio_inventory
+from board_dtb import MAX_REGION, trees, vendor_trees
+from review_dz432 import PHYSICAL_TARGET, check_trees
+from review_vendor import from_zip as vendor_files
 from review_ota import review as inspect_ota
 
 SRC = Path(__file__).resolve().parents[1]
@@ -54,6 +56,82 @@ def boot_control_declarations(z,files):
                 found.append(path)
     return found
 
+def dynamic_layout(misc, dynamic, files, parts, issues):
+    """Check the layout declared by this package. Do not assume Apollo's groups on B4."""
+    def value(key):
+        if key in misc and key in dynamic and misc[key].strip()!=dynamic[key].strip():
+            issues.append("Conflicting partition metadata: "+key)
+        return dynamic.get(key, misc.get(key, "")).strip()
+
+    def tokens(key):
+        items=value(key).split()
+        if len(items)>512 or len(items)!=len(set(items)) or not all(
+                re.fullmatch(r"[A-Za-z0-9_-]{1,128}", x) for x in items):
+            raise ValueError("Invalid partition metadata: "+key)
+        return sorted(items)
+
+    groups, sizes, members = {}, {}, set()
+    declared=tokens("dynamic_partition_list")
+    for group in tokens("super_partition_groups"):
+        group_parts=tokens("super_"+group+"_partition_list")
+        if members.intersection(group_parts):
+            issues.append("Partition assigned to multiple dynamic groups")
+        members.update(group_parts)
+        groups[group]=group_parts
+        size=value("super_"+group+"_group_size")
+        if size:
+            if not re.fullmatch("[0-9]{1,20}",size) or int(size)>=2**64:
+                raise ValueError("Invalid size of dynamic group "+group)
+            sizes[group]=int(size)
+    if groups and sorted(members)!=declared:
+        issues.append("Dynamic partition list differs from group membership")
+    if not declared or not groups:
+        issues.append("Missing dynamic partition group descriptions")
+    for part in sorted(set(declared)|members):
+        if part not in parts:
+            issues.append("Logical partition absent from full A/B list: "+part)
+        if "IMAGES/"+part+".img" not in files:
+            issues.append("Missing logical image "+part)
+    return {"dynamic_groups":groups, "group_sizes":sizes, "logical_partitions":declared}
+
+
+def check_driver_layout(drivers, layout, parts, files, issues):
+    """Do not satisfy a module list with a file from another partition."""
+    modules={}
+    for name in drivers["binary_paths"]:
+        if name not in files or "/lib/modules/" not in name:
+            continue
+        modules.setdefault(Path(name).parent,set()).add(Path(name).name)
+    unresolved=[]
+    for name, requested in drivers["module_lists"].items():
+        if "/lib/modules/" not in name:
+            continue
+        for module in sorted(set(requested)-modules.get(Path(name).parent,set())):
+            unresolved.append(name+": "+module)
+    drivers["unresolved_modules"]=unresolved
+    issues.extend("Missing listed driver in "+item for item in unresolved)
+    # On Android 12 a vendor/lib/modules link can lead to vendor_dlkm.
+    # An init trigger might never fire. Report separate evidence, not a boot verdict.
+    drivers["unconfirmed_init_modules"]=[]
+    for name, requested in drivers["init_modules"].items():
+        if not name.startswith(("VENDOR/etc/", "SYSTEM/vendor/etc/")):
+            continue
+        root="VENDOR_DLKM" if "vendor_dlkm" in parts else name.partition("/etc/")[0]
+        absent=set(requested)-modules.get(Path(root)/"lib/modules",set())
+        drivers["unconfirmed_init_modules"].extend(name+": "+m for m in sorted(absent))
+    logical=set(layout["logical_partitions"])
+    for path, data in drivers["fstab"].items():
+        if not path.startswith(("VENDOR/etc/", "SYSTEM/vendor/etc/")):
+            continue
+        for part in sorted(set(data["logical"])-logical):
+            issues.append(path+" references an undeclared logical partition: "+part)
+    for part in ("vendor_dlkm","odm_dlkm"):
+        if (part in parts or "IMAGES/"+part+".img" in files or
+                any(f.startswith(part.upper()+"/lib/modules/") for f in files)):
+            if part not in parts or "IMAGES/"+part+".img" not in files:
+                issues.append("Inconsistent driver partition image and A/B list: "+part)
+
+
 def review_return_path(z,files,misc,parts,issues):
     dynamic=props(read_text(z,"META/dynamic_partitions_info.txt")) if "META/dynamic_partitions_info.txt" in files else {}
     for key in ("virtual_ab","virtual_ab_compression","virtual_ab_retrofit"):
@@ -76,7 +154,8 @@ def review_return_path(z,files,misc,parts,issues):
     declarations=boot_control_declarations(z,files)
     if not declarations:
         issues.append("Missing VINTF declaration of IBootControl/default")
-    return {"virtual_ab_declared":virtual,"compression_declared":compressed,
+    return {**dynamic_layout(misc,dynamic,files,parts,issues),
+            "virtual_ab_declared":virtual,"compression_declared":compressed,
             "boot_control_declarations":declarations,"unreviewed_partitions":extra,
             "fallback_tested":False,"independent_restore_tested":False}
 
@@ -219,6 +298,10 @@ def match_update(report, ota):
     if not result.get("has_dynamic_metadata"):
         issues.append("OTA: missing dynamic partition metadata")
     path=report["return_path"]
+    if result.get("dynamic_groups",{})!=path["dynamic_groups"]:
+        issues.append("OTA: dynamic partition groups differ from target files")
+    if result.get("group_sizes",{})!=path["group_sizes"]:
+        issues.append("OTA: dynamic group sizes differ from target files")
     if result.get("snapshot_enabled")!=path["virtual_ab_declared"]:
         issues.append("OTA: snapshot policy differs from target files")
     if result.get("vabc_enabled") and not path["compression_declared"]:
@@ -227,26 +310,29 @@ def match_update(report, ota):
         if not report.get(key) or report[key]!=result.get(key):
             issues.append("OTA: missing or mismatched "+key)
 
-def packaged_radio(z, names):
-    """Read the H618 vendor firmware locations without combining separate roots."""
-    inventories = {}
-    for prefix in ("VENDOR/etc/firmware/", "SYSTEM/vendor/etc/firmware/"):
-        if not any(prefix+name in names for name in RADIO_FILES):
+def packaged_trees(z, files, issues):
+    """Inspect actual board descriptors inside target-files, including compressed ZIP entries."""
+    result={"overlays_applied":False}
+    for image,limit in (("vendor_boot",128 << 20),("dtbo",MAX_REGION)):
+        path="IMAGES/"+image+".img"
+        if path not in files:
+            continue  # Already flagged by the required image checks.
+        entry=z.getinfo(path)
+        if (stat.S_IFMT(entry.external_attr >> 16) not in (0,stat.S_IFREG)
+                or entry.flag_bits & 1 or entry.file_size>limit):
+            issues.append("Unsupported board image: "+path)
             continue
+        try:
+            if image=="vendor_boot":
+                with z.open(entry) as stream:
+                    result["base"]=vendor_trees(stream)
+            else:
+                result["overlays"]=trees(z.read(entry))
+        except ValueError as exc:
+            issues.append(path+": "+str(exc))
+    check_trees(result, issues)
+    return result
 
-        def read(name):
-            if prefix+name not in names:
-                return None
-            entry=z.getinfo(prefix+name)
-            kind=stat.S_IFMT(entry.external_attr >> 16)
-            if (kind not in (0,stat.S_IFREG) or entry.flag_bits & 1
-                    or not 0 < entry.file_size <= RADIO_LIMIT):
-                raise ValueError("Invalid radio payload: "+entry.filename)
-            return z.read(entry)
-
-        warnings=[]
-        inventories[prefix]=dict(radio_inventory(read,warnings),warnings=warnings)
-    return inventories
 
 def review(target, ota=None):
     """Report structural compatibility. No package extraction, key handling or trust decision."""
@@ -273,6 +359,7 @@ def review(target, ota=None):
                     issues.append("Missing image "+part)
                 if part not in parts:
                     issues.append("Review partition absent from A/B list: "+part)
+            report["board_trees"]=packaged_trees(z,files,issues)
             if "SYSTEM/build.prop" not in files:
                 issues.append("Missing system build properties")
             properties={}
@@ -322,9 +409,12 @@ def review(target, ota=None):
             for name in ICONS:
                 if not any(root+"/media/audio/ui/"+name in files for root in ("PRODUCT","SYSTEM/product")):
                     issues.append("Missing "+name)
-            report["radio_modules"] = sorted({Path(n).name for n in files if
-                "aic8800" in n.lower() and n.endswith(".ko")})
-            report["radio_firmware"] = packaged_radio(z,names)
+            drivers=report["drivers"]=vendor_files(z)
+            check_driver_layout(drivers,report["return_path"],parts,files,issues)
+            report["radio_modules"] = sorted({Path(n).name for n in drivers["binary_paths"]
+                                               if n in files and "aic8800" in n.lower()})
+            report["radio_firmware"] = {name+"/": value for name,value in drivers["radio"].items()
+                if name in ("VENDOR/etc/firmware","SYSTEM/vendor/etc/firmware")}
             report["return_path"]["bootctl_present"]="SYSTEM/bin/bootctl" in files
             for prop,flag in (("ro.virtual_ab.enabled","virtual_ab_declared"),
                               ("ro.virtual_ab.compression.enabled","compression_declared")):

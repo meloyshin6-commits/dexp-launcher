@@ -12,11 +12,25 @@ def manifest(names, minor=0, partial=False):
     head=bytes([0x60, minor, 0x80, 1, int(partial)])
     return head+b"".join(bytes([0x6a,len(n)+2,10,len(n)])+n.encode() for n in names)
 
+def group(name, parts, size=b"\x80\x40"):
+    # Small protobuf fixtures, each message fits a one-byte length.
+    def field(tag, raw):
+        assert len(raw) < 128
+        return bytes([tag, len(raw)]) + raw
+    body = field(10, name.encode()) + b"\x10" + size
+    return field(10, body + b"".join(field(26, part.encode()) for part in parts))
+
+def dynamic(*groups, snapshot=False):
+    raw = b"".join(groups) + bytes([16, int(snapshot)])
+    assert len(raw) < 128
+    return bytes([122, len(raw)]) + raw
+
 def write_fixture(path, extra="", device="lab", props=None, damage=None,
                   compression=ZIP_STORED, data_len=1, padding=False, metadata=None, extra_props=""):
     # Invented bytes for the streaming and envelope tests. No valid partition data.
     if metadata is None:
-        metadata=manifest(("boot","vendor_boot","dtbo","vbmeta","system","vendor"))+b"\x7a\x02\x10\x00"
+        metadata=manifest(("boot","vendor_boot","dtbo","vbmeta","system","vendor"))+dynamic(
+            group("sb",["system","vendor"]))
     if padding:
         metadata+=b"\x92\x01\x80\x80\x40"+b"X"*1048576
     prefix=(b"CrAU"+(2).to_bytes(8,"big")+len(metadata).to_bytes(8,"big")
@@ -96,6 +110,21 @@ class Review(unittest.TestCase):
         for line in ["ota-wipe=yes","ota-downgrade=yes","pre-device=lab","serialno=example"]:
             self.candidate(extra=line)
             self.assertTrue(review(self.path,"lab")["blocks"])
+
+    def test_partition_group_tables(self):
+        system = group("sb", ["system", "vendor_dlkm"])
+        other = group("apps", ["product"])
+        base = manifest(["system", "vendor_dlkm", "product", "boot"])
+        table = manifest_info(base+dynamic(system, other, snapshot=True))
+        self.assertEqual(table["dynamic_groups"], {"sb":["system","vendor_dlkm"],"apps":["product"]})
+        self.assertEqual(table["group_sizes"]["sb"], 8192)
+        self.assertTrue(table["snapshot_enabled"])
+        for bad in (dynamic(system,system), dynamic(system,group("apps",["vendor_dlkm"])),
+                    dynamic(group("sb",["x","x"])), dynamic(group("../sb",["system"])),
+                    dynamic(group("sb",["../vendor"])), dynamic(b"\x0a\x01\x00"),
+                    dynamic(b"\x08\x01"), dynamic(group("sb",["system"],b"\x01\x10\x02"))):
+            with self.subTest(case=bad), self.assertRaises(ValueError):
+                manifest_info(base+bad)
 
     def test_snapshot_metadata(self):
         base=manifest(["system"])

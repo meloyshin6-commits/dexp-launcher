@@ -1,0 +1,231 @@
+"""Read a DZ-432 configuration subset or an Android target-files ZIP, never a live device."""
+import argparse
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import xml.etree.ElementTree as ET
+from zipfile import BadZipFile, ZipFile
+
+from review_dz432 import PHYSICAL_TARGET, RADIO_FILES, RADIO_LIMIT, radio_inventory
+
+TEXT_LIMIT = 1 << 20
+MEDIA_NAME = r"media_codecs(?:_[A-Za-z0-9_.-]+)?\.xml"
+# Android InputDevice.cpp formats the ids as lower-case hex. Retain the exact
+# case to avoid implying that a differently named file would be selected.
+REMOTE = r"(?:Vendor_1d5a_Product_c081(?:_Version_[a-f0-9]{4})?|TVM_Remote_Keyboard)\.kl"
+MODULE = (r"(?:aic8800_(?:bsp|fdrv|btlpm)|mali_kbase|r8152|ehci[-_]sunxi|"
+          r"ohci[-_]sunxi|sunxi[-_]hci|sunxi_usbc|gpio[-_]sunxi|fd650|cedar_ve)"
+          r"\.ko(?:\.(?:gz|xz|zst))?")
+LIB = (r"(?:egl/libGLES_mali|hw/(?:gralloc|hwcomposer|audio\.primary|hdmi_cec|vulkan)\.apollo"
+       r"|lib(?:Omx[Vv]dec|vdecoder|videoengine|MemAdapter|VE|cdc_base))\.so")
+PART = r"(?:(?:VENDOR|ODM|SYSTEM|SYSTEM/vendor|VENDOR/odm|vendor|odm|system|system/vendor|vendor/odm)/)?"
+KERNEL = (r"(?:(?:VENDOR_DLKM|ODM_DLKM|VENDOR_RAMDISK|vendor_dlkm|odm_dlkm|vendor_ramdisk|"
+          r"VENDOR|SYSTEM/vendor|vendor|system/vendor|ODM|odm)/)?lib/modules/(?:[A-Za-z0-9_+.-]+/){0,4}")
+KINDS = {
+    "media": re.compile(PART + r"(?:etc/)?" + MEDIA_NAME),
+    "fstab": re.compile(PART + r"(?:etc/)?fstab\.(?:sun50iw9p1|apollo|exdroid)"),
+    "keylayouts": re.compile(PART + r"(?:usr/keylayout/|keylayout/)?" + REMOTE),
+    "init_modules": re.compile(PART + r"(?:etc/init/(?:hw/)?)?init\.(?:sun50iw9p1|secondmodules)\.rc"),
+    "module_lists": re.compile(r"(?:" + KERNEL + r")?modules\.load"),
+    "radio": re.compile(PART + r"(?:(?:etc/)?firmware/)?(?:" + "|".join(map(re.escape, sorted(RADIO_FILES))) + ")"),
+    "binary_paths": re.compile(r"(?:" + KERNEL + MODULE + "|" + PART + "lib(?:64)?/" + LIB + ")"),
+}
+
+
+class NoDTD(ET.TreeBuilder):
+    def doctype(self, name, pubid, system):
+        raise ValueError("Unsupported media XML document type")
+
+
+def codec_info(data, path, names):
+    # Real Android XML often has a commented-out DTD and sample decoders.
+    try:
+        root = ET.fromstring(data, parser=ET.XMLParser(target=NoDTD()))
+    except (ET.ParseError, LookupError) as exc:
+        raise ValueError("Unreadable XML in " + path) from exc
+    if root.tag not in ("MediaCodecs", "Included"):
+        raise ValueError("Unexpected codec root in " + path)
+    includes = [item.get("href", "") for item in root.iter("Include")]
+    if any(not re.fullmatch(MEDIA_NAME, name) for name in includes):
+        raise ValueError("Unsupported codec include in " + path)
+    missing = sorted({name for name in includes if str(Path(path).with_name(name)) not in names})
+    rows = []
+    for codec in root.findall("./Decoders/MediaCodec"):
+        for item in [codec] + codec.findall("Type"):
+            mime = codec.get("type") if item is codec else item.get("name")
+            if mime not in ("video/avc", "video/hevc", "video/x-vnd.on2.vp9", "video/av01"):
+                continue
+            limits = {}
+            for limit in item.findall("Limit"):
+                key = limit.get("name", "")
+                if key in ("size","block-size","blocks-per-second","bitrate","frame-rate") or \
+                        key.startswith(("performance-point-", "measured-frame-rate-")):
+                    limits[key] = limit.get("value") or limit.get("range") or (
+                        limit.get("min", "") + "-" + limit.get("max", ""))
+            row = {"name": codec.get("name"), "type": mime, "limits": limits,
+                   "update": codec.get("update") in ("true", "1")}
+            block = re.fullmatch(r"([1-9][0-9]{0,4})x([1-9][0-9]{0,4})", limits.get("block-size",""))
+            rate = re.fullmatch(r"(?:[0-9]*)-([0-9]{1,18})", limits.get("blocks-per-second",""))
+            if block and rate:
+                w, h = map(int, block.groups())
+                row["blocks_per_second_1080p60"] = ((1920+w-1)//w) * ((1080+h-1)//h) * 60
+                row["declared_max_blocks_per_second"] = int(rate[1])
+            rows.append(row)
+    return {"decoders": rows, "includes": includes, "missing_in_directory": missing}
+
+
+def lines(data):
+    for line in data.decode("utf-8-sig").splitlines():
+        parts = line.partition("#")[0].split()
+        if parts:
+            yield parts
+
+
+def key_layout(data):
+    bindings = {}
+    for fields in lines(data):
+        if fields[0] != "key":
+            continue
+        usage = fields[1:2] == ["usage"]
+        code = 2 if usage else 1
+        if len(fields) < code + 2 or not re.fullmatch(r"(?:0[xX][0-9a-fA-F]{1,8}|[0-9]{1,10})", fields[code]):
+            raise ValueError("Invalid Android key binding")
+        number = int(fields[code], 0)
+        identifier = ("usage:" if usage else "") + str(number)
+        if identifier in bindings:
+            raise ValueError("Duplicate Android key binding")
+        bindings[identifier] = fields[code+1]
+    return {"bindings": bindings}
+
+
+def mount_info(data):
+    logical, slotted, usb = set(), set(), False
+    for fields in lines(data):
+        if len(fields) < 5:
+            continue
+        flags = set(fields[4].split(","))
+        if "logical" in flags:
+            logical.add(fields[0])
+            if "slotselect" in flags:
+                slotted.add(fields[0])
+        usb |= any(flag.startswith("voldmanaged=usb") for flag in flags)
+    return {"logical": sorted(logical), "slotselect": sorted(slotted), "usb_vold": usb}
+
+
+def inventory(names, read):
+    """Treat each directory independently. A filename does not prove that a driver is loaded."""
+    report = {"physical_target": PHYSICAL_TARGET, "usb_ready": False, "device_tested": False,
+              "board_revision": "unverified", "remote_tested": False, "hashes": {},
+              "media": {}, "fstab": {}, "keylayouts": {}, "radio": {},
+              "module_lists": {}, "init_modules": {}, "binary_paths": []}
+    radios = {}
+    total = 0
+    for path in sorted(names):
+        if len(path) > 256 or any(p in ("", ".", "..") for p in path.split("/")):
+            continue
+        kind = next((k for k, pattern in KINDS.items() if pattern.fullmatch(path)), None)
+        if not kind:
+            continue
+        if kind == "binary_paths":
+            report[kind].append(path)
+            continue
+        data = read(path, RADIO_LIMIT if kind == "radio" else TEXT_LIMIT)
+        total += len(data)
+        if total > 32 << 20 or len(report["hashes"]) >= 256:
+            raise ValueError("Too much vendor metadata")
+        report["hashes"][path] = sha256(data).hexdigest()
+        if kind == "radio":
+            radios.setdefault(path.rpartition("/")[0] or ".", {})[Path(path).name] = data
+        elif kind == "media":
+            report[kind][path] = codec_info(data, path, names)
+        elif kind == "fstab":
+            report[kind][path] = mount_info(data)
+        elif kind == "keylayouts":
+            report[kind][path] = key_layout(data)
+        elif kind == "init_modules":
+            # Only record literal requests. Triggers, alternative paths and the
+            # return value of insmod cannot be inferred by a static inspection.
+            report[kind][path] = [Path(fields[1]).name for fields in lines(data)
+                if len(fields) >= 2 and fields[0] == "insmod" and
+                re.fullmatch("/vendor/lib/modules/" + MODULE, fields[1])]
+        else:
+            mods = [Path(fields[0]).name for fields in lines(data)]
+            report[kind][path] = [name for name in mods if re.fullmatch(MODULE, name)]
+    for location, files in radios.items():
+        warnings = []
+        report["radio"][location] = dict(radio_inventory(files.get, warnings), warnings=warnings)
+    return report
+
+
+def from_zip(z):
+    names = {entry.filename for entry in z.infolist() if not entry.is_dir()}
+    if len(names) != sum(not entry.is_dir() for entry in z.infolist()):
+        raise ValueError("Duplicate ZIP paths")
+
+    def regular(info):
+        return not (info.flag_bits & 1) and stat.S_IFMT(info.external_attr >> 16) in (0, stat.S_IFREG)
+
+    def read(path, limit):
+        info = z.getinfo(path)
+        if not regular(info) or info.file_size > limit or (not info.file_size and
+                not KINDS["module_lists"].fullmatch(path)):
+            raise ValueError("Invalid vendor metadata: " + path)
+        return z.read(info)
+    return inventory({p for p in names if not KINDS["binary_paths"].fullmatch(p)
+                      or (regular(z.getinfo(p)) and z.getinfo(p).file_size)}, read)
+
+
+def read_selected(source, limit):
+    if source.is_symlink() or not source.is_file() or source.stat().st_size > limit:
+        raise ValueError("Invalid vendor metadata: " + source.name)
+    with source.open("rb") as stream:
+        data = stream.read(limit + 1)
+    if len(data) > limit or (not data and source.name != "modules.load"):
+        raise ValueError("Unexpected vendor metadata length")
+    return data
+
+
+def inspect(path):
+    if path.is_symlink():
+        raise ValueError("Expected a local copy, not a link")
+    if path.is_file() and any(pattern.fullmatch(path.name) for pattern in KINDS.values()):
+        # A phone can transfer just one file. Never look for neighbouring files:
+        # unprovided XML includes should remain visible as missing evidence.
+        report = inventory({path.name}, lambda name, limit: read_selected(path, limit))
+    elif path.is_file():
+        with ZipFile(path) as z:
+            report = from_zip(z)
+    elif path.is_dir():
+        names = set()
+        for here, subdirs, files in os.walk(path, followlinks=False):
+            folder = Path(here).relative_to(path)
+            if len(folder.parts) >= 8:
+                subdirs.clear()
+            for name in files:
+                relative = str(folder / name)
+                if KINDS["binary_paths"].fullmatch(relative):
+                    source = path / relative
+                    if source.is_symlink() or not source.is_file() or not source.stat().st_size:
+                        continue
+                names.add(relative)
+            if len(names) > 100000:
+                raise ValueError("Use a smaller vendor subset")
+
+        report = inventory(names, lambda name, limit: read_selected(path / name, limit))
+    else:
+        raise ValueError("Expected a single configuration, directory or ZIP of copied vendor files")
+    if not report["hashes"] and not report["binary_paths"]:
+        raise ValueError("No recognized vendor inputs")
+    return report
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    try:
+        print(json.dumps(inspect(parser.parse_args().source), indent=2))
+    except (BadZipFile, ValueError, RuntimeError, EOFError, OSError) as exc:
+        parser.error(str(exc))

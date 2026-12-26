@@ -1,5 +1,6 @@
 """Tests for the engineering build path. Fixtures are not Android images."""
 from io import BytesIO
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -11,9 +12,13 @@ from zipfile import ZipFile
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tools"))
 import build_dz432 as board
-from ota_test import manifest, write_fixture
+from review_dz432_test import fdt, vendor as vendor_boot
+from ota_test import dynamic, group, manifest, write_fixture
 
 class BoardTests(unittest.TestCase):
+    layout=("dynamic_partition_list=system vendor\nsuper_partition_groups=sb\n"
+            "super_sb_partition_list=system vendor\nsuper_sb_group_size=8192\n")
+
     def setUp(self):
         tmp=tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -40,6 +45,34 @@ class BoardTests(unittest.TestCase):
             self.write(path)
         self.write(self.base,"PRODUCT_NAME := lab_fixture\n")
         self.write(board.UI/"Android.bp","fixture\n")
+        # An unbuilt checkout has no bootanimation.zip. Keep the generated
+        # archive in CI, but allow the isolated copy test to run without Chromium.
+        self.inputs=ROOT
+        if not (ROOT/"boot/bootanimation.zip").is_file():
+            scratch=tempfile.TemporaryDirectory()
+            self.addCleanup(scratch.cleanup)
+            self.inputs=Path(scratch.name)
+            for name in ("Android.bp","varden-product.mk","firmware/AndroidProducts.mk",
+                         "firmware/build.sh","firmware/varden_dz432.mk.in"):
+                (self.inputs/name).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copyfile(ROOT/name,self.inputs/name)
+            for folder in ("home","Setup","ota","systemui","overlay"):
+                if (ROOT/folder).is_dir():
+                    shutil.copytree(ROOT/folder,self.inputs/folder,symlinks=True)
+            (self.inputs/"boot").mkdir()
+            (self.inputs/"boot/bootanimation.zip").write_bytes(self.resource_fixture(
+                ["desc.txt","part0/0000.png","part1/0107.png"]))
+            source=patch.object(board,"SRC",self.inputs)
+            source.start()
+            self.addCleanup(source.stop)
+
+    def test_missing_boot_assets_still_block_staging(self):
+        self.stage_files()
+        with patch.object(board,"SRC",self.root/"empty"), patch.object(board,"patch",return_value={}):
+            self.assertIn("Generate boot assets with boot/build.py", board.inspect_source(self.root,self.base))
+            with self.assertRaisesRegex(ValueError, "Generate boot assets"):
+                board.prepare(self.root,self.base)
+        self.assertFalse((self.root/board.MODULE).exists())
 
     def test_bad_path(self):
         self.stage_files()
@@ -80,7 +113,7 @@ class BoardTests(unittest.TestCase):
         for path in ["boot/bootanimation.zip","home/assets/sounds/VardenLight.ogg",
                      "Setup/assets/intro/sound.webp","home/AndroidManifest.xml",
                      "firmware/AndroidProducts.mk","firmware/build.sh","Android.bp"]:
-            self.assertEqual((dest/path).read_bytes(),(ROOT/path).read_bytes())
+            self.assertEqual((dest/path).read_bytes(),(self.inputs/path).read_bytes())
         self.assertFalse([p for p in dest.rglob("*") if p.suffix in (".apk",".p12",".img",".jks")])
 
     def test_wrong_lab_before_make(self):
@@ -182,6 +215,7 @@ m(){
 
     def stage_zip(self,edits=None):
         members={"META/misc_info.txt":"ab_update=true\nuse_dynamic_partitions=true",
+                 "META/dynamic_partitions_info.txt": self.layout,
                  "META/ab_partitions.txt":"\n".join(board.IMAGES),
                  "SYSTEM/bin/update_engine":b"fixture",
                  "SYSTEM/bin/update_verifier":b"fixture",
@@ -203,6 +237,8 @@ m(){
                      ["AndroidManifest.xml","assets/intro/remote.webp",
                       "assets/intro/clock.webp","assets/intro/done.webp"])}
         for k in board.IMAGES:members["IMAGES/"+k+".img"]=b"fixture"
+        members["IMAGES/vendor_boot.img"]=vendor_boot(fdt(emmc_status=b"okay\0"))
+        members["IMAGES/dtbo.img"]=fdt(overlay=True,pmic=b"x-powers,axp1530\0")
         for k in board.ICONS:members["PRODUCT/media/audio/ui/"+k]=b"fixture"
         members.update(edits or {})
         with ZipFile(self.archive,"w") as z:
@@ -241,6 +277,79 @@ m(){
             r=self.stage_zip({"VENDOR/etc/firmware/fmacfw.bin":data})
             self.assertTrue(any("fmacfw.bin" in reason for reason in r["issues"]))
 
+    def test_packaged_dtb_is_checked_even_with_correct_model(self):
+        report=self.stage_zip()
+        self.assertFalse(report["board_trees"]["overlays_applied"])
+        self.assertNotIn("must-not-be-emitted", str(report))
+        for member, data, error in [
+            ("vendor_boot", b"empty", "Expected vendor_boot"),
+            ("vendor_boot", vendor_boot(fdt()), "eMMC controller disabled"),
+            ("dtbo", fdt(overlay=True), "Overlay changes power controller"),
+            ("dtbo", fdt(), "Unrecognized overlay structure"),
+            ("dtbo", b"broken", "Invalid DT")]:
+            with self.subTest(member=member,error=error):
+                report=self.stage_zip({"IMAGES/"+member+".img":data})
+                self.assertTrue(any(error in s for s in report["issues"]), report["issues"])
+                self.assertFalse(report["usb_ready"])
+
+    def driver_files(self):
+        return {"META/dynamic_partitions_info.txt":
+                     "dynamic_partition_list=vendor system vendor_dlkm\nsuper_partition_groups=sb\n"
+                     "super_sb_partition_list=system vendor vendor_dlkm\nsuper_sb_group_size=8192\n",
+                "META/ab_partitions.txt":" ".join(board.IMAGES+("vendor_dlkm",)),
+                "IMAGES/vendor_dlkm.img":b"driver fixture",
+                "VENDOR/etc/fstab.sun50iw9p1":"vendor_dlkm /vendor_dlkm ext4 ro wait,logical,slotselect",
+                "VENDOR_DLKM/lib/modules/modules.load":"ehci-sunxi.ko\naic8800_fdrv.ko",
+                "VENDOR_DLKM/lib/modules/ehci-sunxi.ko":b"test",
+                "VENDOR_DLKM/lib/modules/aic8800_fdrv.ko":b"test"}
+
+    def test_driver_partition_consistency(self):
+        files=self.driver_files()
+        result=self.stage_zip(files)
+        self.assertFalse(result["issues"])
+        self.assertEqual(result["return_path"]["dynamic_groups"],
+                         {"sb":["system","vendor","vendor_dlkm"]})
+        self.assertEqual(result["drivers"]["unresolved_modules"], [])
+        self.assertFalse(result["usb_ready"])
+        key="META/dynamic_partitions_info.txt"
+        for change in ({"IMAGES/vendor_dlkm.img":None},
+                       {"META/ab_partitions.txt":" ".join(board.IMAGES)},
+                       {key:files[key].replace("vendor system vendor_dlkm","vendor system")},
+                       {key:files[key].replace("system vendor vendor_dlkm","system vendor")},
+                       {key:files[key].replace("system vendor vendor_dlkm","system vendor system")},
+                       {key:files[key].replace("groups=sb","groups=sb sb")},
+                       {key:files[key].replace("8192","unknown")},
+                       {"VENDOR_DLKM/lib/modules/ehci-sunxi.ko":None,
+                        "VENDOR_RAMDISK/lib/modules/ehci-sunxi.ko":b"different tree"}):
+            with self.subTest(change=change):
+                self.assertTrue(self.stage_zip({**files,**change})["issues"])
+        self.assertTrue(self.stage_zip({"VENDOR/etc/fstab.sun50iw9p1":
+            "vendor_dlkm /vendor_dlkm ext4 ro wait,logical,slotselect"})["issues"])
+
+    def test_graphics_init_uses_vendor_module_directory(self):
+        files=self.driver_files()
+        init="VENDOR/etc/init/hw/init.sun50iw9p1.rc"
+        files[init]="on late-fs\n    insmod /vendor/lib/modules/mali_kbase.ko"
+        files["VENDOR_RAMDISK/lib/modules/mali_kbase.ko"]=b"wrong"
+        r=self.stage_zip(files)
+        self.assertEqual(r["drivers"]["unconfirmed_init_modules"],[init+": mali_kbase.ko"])
+        files["VENDOR_DLKM/lib/modules/mali_kbase.ko"]=b"test"
+        self.assertFalse(self.stage_zip(files)["drivers"]["unconfirmed_init_modules"])
+        self.assertTrue(self.stage_zip({"META/dynamic_partitions_info.txt": None})["issues"])
+
+    def test_compare_driver_groups_inside_full_ota(self):
+        self.stage_zip(self.driver_files())
+        ota=self.root/"paired.zip"
+        for wire,ok in [(dynamic(group("sb",["vendor_dlkm","vendor","system"])),True),
+                        (dynamic(group("sb",["vendor","system"])),False),
+                        (dynamic(group("sb",["vendor","system","vendor_dlkm"],b"\x01")),False),
+                        (dynamic(),False)]:
+            write_fixture(ota,"post-sdk-level=31\npost-build-incremental=42",
+                          metadata=manifest(board.IMAGES+("vendor_dlkm",))+wire)
+            report=board.review(self.archive,ota)
+            self.assertEqual(not report["issues"],ok,report)
+            self.assertFalse(report["usb_ready"])
+
     def test_runtime_snapshot_properties(self):
         vendor="ro.product.vendor.model=DZ-432\nro.product.vendor.device=lab\n"
         for prop in ("ro.virtual_ab.enabled","ro.virtual_ab.compression.enabled"):
@@ -248,7 +357,7 @@ m(){
                 result=self.stage_zip({"VENDOR/build.prop":vendor+prop+"="+value})
                 self.assertIn("Inconsistent snapshot property: "+prop,result["issues"])
         report=self.stage_zip({"VENDOR/build.prop":vendor+"ro.virtual_ab.enabled=true",
-            "META/dynamic_partitions_info.txt":"virtual_ab=true","SYSTEM/bin/bootctl":b"fixture"})
+            "META/dynamic_partitions_info.txt":self.layout+"virtual_ab=true","SYSTEM/bin/bootctl":b"fixture"})
         self.assertFalse(report["issues"])
         self.assertTrue(report["return_path"]["bootctl_present"])
         self.assertFalse(report["return_path"]["fallback_tested"])
@@ -272,9 +381,11 @@ m(){
         self.assertFalse(result["return_path"]["fallback_tested"])
 
     def test_payload_and_board_snapshot_agreement(self):
-        self.stage_zip({"META/dynamic_partitions_info.txt":"virtual_ab=true"})
-        for suffix,ok in [(b"",False),(b"\x7a\x02\x10\x00",False),
-                          (b"\x7a\x02\x10\x01",True),(b"\x7a\x04\x10\x01\x18\x01",False)]:
+        self.stage_zip({"META/dynamic_partitions_info.txt":self.layout+"virtual_ab=true"})
+        base=group("sb",["system","vendor"])
+        for suffix,ok in [(b"",False),(dynamic(base),False),
+                          (dynamic(base,snapshot=True),True),
+                          (dynamic(base+b"\x18\x01",snapshot=True),False)]:
             with self.subTest(suffix=suffix):
                 update=self.root/"pair.zip"
                 write_fixture(update,"post-sdk-level=31\npost-build-incremental=42",

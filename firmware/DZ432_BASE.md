@@ -91,6 +91,38 @@
 
 У [G20BTS Keyboard](https://community.volumio.com/t/added-support-of-bluetooth-remote-g20bts-pro-to-my-volumio-on-rpi4/59602) встречается та же пара `1D5A:C081`, что у TVM Remote Keyboard. Чужую [раскладку Android](https://source.android.com/docs/core/interaction/input/key-layout-files) по одним идентификаторам не выбирали.
 
+## Что подтверждено по драйверам и обновлению
+
+Для сравнения использованы исходники Apollo, два примера раскладки с идентификатором пульта и отдельные файлы TX68. Это разные устройства. Системных файлов самой DZ-432 B4 в этой выборке нет.
+
+### Экран и декодирование
+
+В [описании экрана](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/device/softwinner/apollo/common/display/config.mk#L6-L24) включены графический пакет, компоновщик слоёв и распределитель буферов. Для [32-битного варианта](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/hardware/aw/gpu/product_config.mk#L40-L55) предусмотрен `vendor/lib/egl/libGLES_mali.so`. [При запуске](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/device/softwinner/apollo/common/system/init.sun50iw9p1.rc#L51-L53) есть отдельный запрос на загрузку `mali_kbase.ko`. Из наличия одного файла нельзя заключить, что запущены все три компонента.
+
+В [правилах мультимедиа](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/device/softwinner/apollo/common/media/config.mk) есть безусловное копирование двух XML в `vendor/etc`. Копирование отдельного описания Codec2 и включение службы в этом фрагменте зависят от условия. Установка Codec2 на B4 не подтверждена.
+
+| Сведения из [media_codecs.xml](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/device/softwinner/apollo/common/media/codec/media_codecs.xml#L101-L232) | AVC | HEVC | VP9 |
+| --- | --- | --- | --- |
+| Размер блока в пикселях | 16 × 16 | 16 × 16 | 16 × 16 |
+| Верхняя граница блоков в секунду | 489 600 | 489 600 | 489 600 |
+| Явная точка производительности 1920 × 1080 | 50 кадров/с | 50 кадров/с | Нет |
+
+Для кадра 1920 × 1080 нужны 120 × 68 блоков с [округлением вверх](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/frameworks/base/media/java/android/media/MediaCodecInfo.java#L1678-L1689). Для 60 кадров/с получается 489 600 блоков/с. Совпадение одного ограничения не гарантирует частоту. Поля [measured-frame-rate](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/device/softwinner/apollo/common/media/codec/media_codecs_performance.xml#L46-L80) для этих декодеров относятся в том числе к **1920 × 1088**. Утилита оставляет размеры без округления и отдельно выводит каждое объявление и уточнение. Для B4 нужны собственные файлы и замеры фактического декодера, пропусков кадров и частоты HDMI.
+
+### Пульт TVM
+
+[Android 12](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/frameworks/native/libs/input/InputDevice.cpp#L54-L82) проверяет вариант с версией устройства, затем только с парой VID/PID и затем с именем устройства. Версия пульта не установлена. Два открытых примера для `1D5A:C081` расходятся по коду 139. В [примере JMGO](https://github.com/Project-Lumen-OS/lumen-os/blob/2083b1b74efc32ad7409f063da0ddd5cdc0eaafc/devices/kd11cn/image/keylayout/jmgo_Vendor_1d5a_Product_c081.kl) это MENU, в [примере HY350MAX](https://github.com/asrma7/HY350MAX-Mic-Fix/blob/7c80784fbf6ac9f54ce1a9e8f022f693562b4023/system/usr/keylayout/Vendor_1d5a_Product_c081.kl) — SETTINGS. Также отличаются коды 61 и 217. Обе раскладки сторонние. Штатные назначения кнопок DEXP по ним не выбирались.
+
+### Модули и восстановление
+
+[Конфигурация Apollo](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/device/softwinner/apollo/BoardConfig.mk#L104-L142) выделяет под модули ядра `vendor_dlkm`. В [таблице монтирования](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/device/softwinner/apollo/common/storage/fstab.sun50iw9p1#L5-L17) четыре логических раздела со сменой слота — `system`, `vendor`, `vendor_dlkm`, `product`. Для варианта с Virtual A/B [правила обновления](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/device/softwinner/apollo/common/storage/config.mk#L3-L51) перечисляют все четыре, а также `boot`, `vendor_boot`, `dtbo`, `vbmeta`, `vbmeta_vendor` и `vbmeta_system`. На B4 диагностика подтверждает только часть структуры. Список Apollo не подставляется за производителя.
+
+В конфигурации ядра H618 [поддержка USB-накопителей и модулей контроллеров](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/longan/kernel/linux-5.4/arch/arm64/configs/sun50iw9p1smp_h618_android_defconfig#L421-L464) задаётся разными параметрами. [В сценарии поздней загрузки](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/device/softwinner/apollo/common/system/init.secondmodules.rc) команды для USB закомментированы. Активен запрос `gpio-sunxi.ko`. Такие комментарии не доказывают отсутствие драйверов при другом способе загрузки. Настройка `voldmanaged=usb:auto` касается томов Android и не доказывает доступ к флешке после отказа основной ОС.
+
+В полном инженерном архиве сравниваются [группы разделов](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/build/make/core/Makefile#L4781-L4806), фактические образы, список A/B и [манифест обновления](https://github.com/BPI-SINOVOIP/BPI-H618-Android12/blob/250eabfc529518b7f26432663ed0a867ab2f625d/system/update_engine/update_metadata.proto#L324-L356). У совпадающей пары проверяются также размеры групп. Модули в `modules.load` проверяются по именам в том же каталоге. При прямом запросе из init учитывается [перенос модулей в vendor_dlkm](https://source.android.com/docs/core/architecture/partitions/vendor-odm-dlkm-partition). Пустой список ошибок не подтверждает возможность отката, подпись или доступность загрузчика.
+
+На тестовой упаковке дерева TX68 с наложением p1 проверка выявила четыре причины для остановки. Распознано чужое дерево, отключён контроллер eMMC, у наложения другой контроллер питания и его имя расходится с AXP313A. [Владелец DZ-432](https://4pda.to/forum/index.php?showtopic=1067484&st=1160) также описывает проблемы с USB при попытках запустить другие сборки. Точная ревизия той приставки неизвестна.
+
 ### Как проверить новый комплект без сборки
 
 [Утилита](../tools/review_dz432.py) работает с отдельными файлами. В примере `PACK` указывает на каталог `tx68/android-pack/pack_out` из указанной выше версии, а `RADIO` на каталог с файлами радиомодуля. Можно передать только доступные аргументы.

@@ -13,7 +13,7 @@ MAX_TEXT = 128 * 1024
 MAX_MANIFEST = 32 * 1024 * 1024
 
 def _wire_fields(raw):
-    """Scan just the two message levels used below. Skip operation blobs in place."""
+    """Scan one protobuf level. Skip operation blobs in place."""
     data = memoryview(raw)
     position = 0
     def integer():
@@ -44,11 +44,37 @@ def _wire_fields(raw):
         yield field,wire,data[position:end]
         position = end
 
+def group_info(message, assigned):
+    """Read DynamicPartitionGroup, preserving any declared maximum size."""
+    name, limit, members = None, None, []
+    for key, wire, data in _wire_fields(message):
+        if key == 2:
+            if wire != 0 or limit is not None:
+                raise ValueError("invalid dynamic group size")
+            limit = data
+        elif key in (1, 3):
+            if wire != 2 or len(data) > 128 or not re.fullmatch(rb"[a-zA-Z0-9_-]+", data):
+                raise ValueError("invalid dynamic group or member")
+            text = bytes(data).decode("ascii")
+            if key == 1:
+                if name is not None:
+                    raise ValueError("repeated dynamic group name")
+                name = text
+            else:
+                if text in assigned or len(assigned) >= 512:
+                    raise ValueError("invalid or duplicate dynamic member")
+                assigned.add(text)
+                members.append(text)
+    if name is None:
+        raise ValueError("missing dynamic group name")
+    return name, sorted(members), limit
+
 def manifest_info(raw):
     """Read DeltaArchiveManifest and PartitionUpdate fields in update_metadata.proto."""
     if not 0 < len(raw) <= MAX_MANIFEST:
         raise ValueError("invalid manifest size")
     flags, names = {}, []
+    groups, sizes, assigned = {}, {}, set()
     snapshots = None
     uses_source = False
     for field,wire,value in _wire_fields(raw):
@@ -61,6 +87,16 @@ def manifest_info(raw):
                 raise ValueError("invalid dynamic partition metadata")
             snapshots = {}
             for key,kind,item in _wire_fields(value):
+                if key == 1:
+                    if kind != 2 or len(groups) >= 512:
+                        raise ValueError("invalid group list")
+                    group, members, size = group_info(item, assigned)
+                    if group in groups:
+                        raise ValueError("duplicate dynamic group")
+                    groups[group] = members
+                    if size is not None:
+                        sizes[group] = size
+                    continue
                 if key not in (2,3):
                     continue
                 if kind != 0 or item not in (0,1) or key in snapshots:
@@ -85,6 +121,7 @@ def manifest_info(raw):
     if not names:
         raise ValueError("manifest has no partitions")
     return {"partitions": names, "delta": bool(flags.get(12) or uses_source),
+            "dynamic_groups": groups, "group_sizes": sizes,
             "partial": bool(flags.get(16)), "has_dynamic_metadata": snapshots is not None,
             "snapshot_enabled": bool(snapshots and snapshots.get(2)),
             "vabc_enabled": bool(snapshots and snapshots.get(3))}
