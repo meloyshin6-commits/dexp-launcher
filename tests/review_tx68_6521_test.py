@@ -5,7 +5,9 @@ from zipfile import ZipFile, ZIP_DEFLATED
 import unittest
 
 from review_dz432_test import fdt, gpt
-from review_tx68_6521 import review, survey
+from review_tx68_6521 import review, survey, sdk_hints, scenario
+from simulate_dz432_test import enable_storage
+import shutil
 
 
 class Survey(unittest.TestCase):
@@ -18,6 +20,27 @@ class Survey(unittest.TestCase):
         self.assertEqual(list(found["tables"][0]["bytes_by_name"]), ["boot_a", "boot_b"])
         self.assertFalse(found["installation_allowed"] or found["device_tested"] or found["usb_ready"])
         self.assertNotIn("must-not-be-emitted", str(found))
+
+    def test_labels_are_numeric_hints_only(self):
+        labels = sdk_hints(b"ro.system.build.version.sdk=31\nro.build.version.release=12\n"
+                           b"ro.build.version.release=garbage\nxro.build.version.sdk=32\n")
+        self.assertEqual(labels, {"ro.system.build.version.sdk": ["31"],
+                                  "ro.build.version.release": ["12"]})
+
+    def test_changed_image_refused_before_scenario(self):
+        data = fdt()
+        with self.assertRaises(ValueError):
+            scenario(data, survey(data), {"image": {"sha256": "0"*64, "bytes": len(data)}})
+
+    @unittest.skipUnless(shutil.which("fdtoverlay"), "requires fdtoverlay")
+    def test_selected_scenario_keeps_install_disabled(self):
+        data = fdt() + enable_storage()
+        r = survey(data)
+        pin = {"image": {"sha256": r["image_sha256"], "bytes": len(data)},
+               "tree": r["trees"][0]["sha256"], "overlay": r["trees"][1]["sha256"]}
+        result = scenario(data, r, pin)
+        self.assertIn("controllers", result["changes"])
+        self.assertFalse(result["usb_ready"] or result["bootloader_selection_known"])
 
     def test_truncated_not_evidence(self):
         result = survey(b"\xd0\x0d\xfe\xed"*3+bytes(256)+fdt()[:-1])

@@ -1,0 +1,17 @@
+{
+  "source": "https://slimboxtv.ru/tanix-tx68/",
+  "folder": "https://disk.yandex.ru/d/ESEyfibn30SpfQ",
+  "survey": "https://github.com/meloyshin6-commits/dexp-launcher/actions/runs/51970892892",
+  "description": "Pinned TX68 laboratory input only. Not a DEXP distribution or a hardware compatibility verdict.",
+  "archive": {
+    "name": "sbx_tanix_tx68_6521_atv_12_17.zip",
+    "sha256": "e15705a3b7a7dc217280975a9202a47603aa29eaf595fda9d2a6c17d26e24a9e",
+    "bytes": 1088461020
+  },
+  "image": {
+    "bytes": 1914827776,
+    "sha256": "52febf5e836dd63d165847c321144b48e64577e23037c9dd6e3b75ba5138b18b"
+  },
+  "tree": "e737fad332eaefe20b9a37c0f50f1e3bc8ca8d88f18fa1e5eaaec6929c62ff21",
+  "overlay": "05f3ce2060296532fad8fd714769f0024532267e7aefc2f2bbfcf8a40083a1ef"
+}

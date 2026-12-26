@@ -2,6 +2,7 @@
 import argparse
 from hashlib import sha256
 import json
+import re
 from mmap import mmap, ACCESS_READ
 from pathlib import Path
 from struct import unpack_from, error as StructError
@@ -25,6 +26,48 @@ def positions(data, flag):
         yield start
         cursor = start + len(flag)
     dt.require(data.find(flag, cursor) == -1, "Excessive signature count")
+
+
+def sdk_hints(data):
+    # Only allow-listed numeric labels. A raw string alone cannot identify the running OS.
+    labels = {}
+    for prop in ("ro.system.build.version.sdk", "ro.build.version.sdk",
+                 "ro.system.build.version.release", "ro.build.version.release"):
+        key = (prop + "=").encode("ascii")
+        values = set()
+        for pos in positions(data, key):
+            if pos and data[pos-1] not in (0, 10, 13):
+                continue
+            start = pos + len(key)
+            value = re.match(rb"([0-9]{1,3}(?:[.][0-9]{1,2})?)[\x00\r\n]", data[start:start+10])
+            if value:
+                values.add(value.group(1).decode("ascii"))
+        if values:
+            labels[prop] = sorted(values)
+    return labels
+
+
+def scenario(data, report, pin):
+    from simulate_dz432 import merge, differences
+    dt.require(report["image_sha256"] == pin["image"]["sha256"]
+               and len(data) == pin["image"]["bytes"], "Unexpected 6521 IMG")
+    def pick(key, overlay):
+        matches = [t for t in report["trees"] if t["sha256"] == pin[key] and t["overlay"] == overlay]
+        dt.require(matches, "Pinned tree not found")
+        offset = matches[0]["offset"]
+        size = unpack_from(">I", data, offset + 4)[0]
+        blob = data[offset:offset + size]
+        dt.require(sha256(blob).hexdigest() == pin[key], "Incorrect reference")
+        return blob
+    base = pick("tree", False)
+    patch = pick("overlay", True)
+    before = dt.describe(base)
+    after = merge(base, patch)
+    return {"selection": "pinned experiment only", "bootloader_selection_known": False,
+            "changes": differences(before, after), "after_sha256": after["sha256"],
+            "pmic": after["pmic"], "cpu_supplies": after["cpu_supplies"],
+            "controllers": after.get("controllers", {}), "signals": after.get("signals", {}),
+            "usb_ready": False, "device_tested": False}
 
 
 def survey(data):
@@ -81,7 +124,7 @@ def survey(data):
     return result
 
 
-def review(archive):
+def review(archive, pin=None):
     dt.require(archive.is_file() and not archive.is_symlink()
                and 0 < archive.stat().st_size <= MAX_ARCHIVE, "Invalid archive size or type")
     with ZipFile(archive) as z, TemporaryDirectory() as folder:
@@ -99,7 +142,11 @@ def review(archive):
             dt.require(out.tell() == entry.file_size, "Incomplete image")
             out.flush()
             with mmap(out.fileno(), 0, access=ACCESS_READ) as data:
-                return survey(data)
+                result = survey(data)
+                result["unverified_android_labels"] = sdk_hints(data)
+                if pin is not None:
+                    result["scenario"] = scenario(data, result, pin)
+                return result
 
 
 def main():
@@ -110,19 +157,28 @@ def main():
     args = parser.parse_args()
     with TemporaryDirectory() as tmp:
         path = args.archive
+        pin = None
         if args.public_6521:
             from fetch_tx68 import fetch
             path = Path(tmp) / "input.zip"
             try:
-                print(json.dumps({"archive": fetch(path)}), flush=True)
+                actual = fetch(path)
+                print(json.dumps({"archive": actual}), flush=True)
+                pin = json.loads((Path(__file__).resolve().parents[1] /
+                                  "firmware/tx68-6521-reference.json").read_text())
+                dt.require(actual == pin["archive"], "Archive changed since reference survey")
             except ValueError as error:
                 print(str(error))
                 return 2
         try:
-            result = review(path)
+            result = review(path, pin)
         except (BadZipFile, RuntimeError, OSError, ValueError, StructError) as exc:
             print("No usable IMG survey:", type(exc).__name__)
             return 2
+        if pin is not None:
+            print(json.dumps({"scenario": result.pop("scenario"),
+                              "unverified_android_labels": result["unverified_android_labels"]},
+                             ensure_ascii=True, separators=(",", ":")))
         # No raw strings from archive as runner directives.
         print(json.dumps(result, ensure_ascii=True, separators=(",", ":")))
         return 0 if result["analysis"] == "review_required" else 2
